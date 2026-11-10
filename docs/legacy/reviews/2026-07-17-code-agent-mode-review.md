@@ -1,6 +1,7 @@
 # Code Review：feat/code-agent-mode → main
 
 > **状态（归档 2026-11-10）**：结局＝仅证据 | 依据＝审计对象已不存在（`5d08992`） | 取代者＝无 | 台账＝[legacy/README.md](../README.md)
+> **编者注（2026-11-10 复核补正）**：上一条编者注（2026-07-21）中「code 模式仅保留引擎侧 session.set_mode + projectRoot 工具」已过时。引擎侧 chat/code 双模式与 `session.set_mode` 已于 2026-08-12 全链路移除，`projectRoot` 注入于 2026-08-13 移除，三个相关工具改为 `projectRoot ?? workspaceDir` 兜底（见 `docs/legacy/2026-11-05-路线图.md` §四、`docs/legacy/README.md` 已移除清单）。本文中依附 code 模式与 CodeWorkspace 的条目（B2、M1、M2、M3、M5–M8、M13–M15 等）均不再适用于当前代码，仅作历史记录。
 
 > **编者注（2026-07-21）**：本文所述问题的事后状态——B1（proto-loader keepCase）已修复（`services/engine/src/sidecar/client.ts` 现设 `keepCase: true`）；B2/M13 所述前端 CodeWorkspace / Monaco / FileTree 组件已从代码库移除（code 模式仅保留引擎侧 `session.set_mode` + projectRoot 工具），相关条目不再适用于当前代码。
 

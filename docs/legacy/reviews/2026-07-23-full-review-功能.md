@@ -1,6 +1,7 @@
 # 全面 Review 第 1 块：功能实现完整性
 
 > **状态（归档 2026-11-10）**：结局＝仅证据 | 依据＝M1-M3/M5 已闭合；M4 对象失效 | 取代者＝无 | 台账＝[legacy/README.md](../README.md)
+> **编者注（2026-11-10 复核）**：M4（打包后内置 skills 静默丢失）的审计对象为 Tauri 桌面打包链，该形态已于 2026-08-19 移除；引擎侧内置 skills 目录现有 `ZOME_BUILTIN_SKILLS_DIR` 显式指认与 `tests/packaging/builtin-skills.smoke.test.ts` 回归。M1/M2/M3/M5 已分别由 P2-2、P3-1、P3-2、P3-4 批次闭合。
 
 - 日期：2026-07-23
 - 范围：main @ 1768e96；以 README.md、docs/路线图.md、docs/架构文档.md、docs/design/context-pipeline-v2.md（P1–P7）为验收单，逐项核对 services/engine/src 与 crates/zome-sidecar 的实现证据

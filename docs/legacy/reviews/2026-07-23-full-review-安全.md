@@ -1,6 +1,7 @@
 # CMZ 全面 review —— 安全审查
 
 > **状态（归档 2026-11-10）**：结局＝仅证据 | 依据＝Blocker/多数 Major 已闭环；Tauri 章失效 | 取代者＝无 | 台账＝[legacy/README.md](../README.md)
+> **编者注（2026-11-10 复核）**：① 第七节 Tauri 攻击面（Minor-1–3）的对象 `apps/desktop` 已于 2026-08-19 移除，仅作历史；② 第二节路径安全 Major-1/2 的 `projectRoot`/code 模式前提已于 2026-08-12 随双模式移除，三个工具现以 `projectRoot ?? workspaceDir` 兜底；③ Blocker-1/2 已由 P0-2 token 鉴权闭合，审批 Major-1/2 已由 P2 批次闭合，注入面 Major-1/2/6 已部分或完全缓解（Major-5 的向量索引通道仍仅有 L1 元指引，已登记 `NEXT_STEPS.md` K8）。
 
 - 日期：2026-07-23
 - 基线：main @ 1768e96，工作树干净

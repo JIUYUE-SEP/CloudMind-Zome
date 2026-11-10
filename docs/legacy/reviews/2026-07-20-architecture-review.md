@@ -1,6 +1,7 @@
 # CloudMind-Zome 架构审查报告
 
 > **状态（归档 2026-11-10）**：结局＝仅证据 | 依据＝被审版本已被整体取代 | 取代者＝无 | 台账＝[legacy/README.md](../README.md)
+> **编者注（2026-11-10 复核）**：本文是 2026-07-20 架构快照，文末勘误也需再订正：① sidecar 向量索引已由 instant-distance 演进为 hnsw_rs；② `/agents` 列表/编辑页拆分已实现（现为 pages/agents/index.vue、new.vue、[id]/edit.vue），勘误中「至今未实现」不再成立；③ sidecar 的 crypto/、sandbox/ 预留模块已随清理批次删除；④ `apps/desktop`（Tauri）已于 2026-08-19 移除，产品收敛为纯 WebUI，L4 语义检索与 ContextPipeline Phase 2–7 已全部实现。以上见 `docs/legacy/2026-11-05-路线图.md` §一/§四。
 
 生成时间：2026-07-20
 版本：v2.0.0

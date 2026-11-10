@@ -232,7 +232,7 @@ DATA_DIR/
     ├── scheduler.jsonl    # 定时任务
     ├── files/             # 工具可读写目录
     ├── skills/            # Agent 私有 Skill
-    └── indices/hnsw/      # 向量索引（sidecar HNSW）
++
 ```
 
 ---

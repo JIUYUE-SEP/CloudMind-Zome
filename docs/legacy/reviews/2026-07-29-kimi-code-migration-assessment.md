@@ -1,6 +1,7 @@
 # kimi-code 四大功能对 CMZ 的可迁移性评估
 
 > **状态（归档 2026-11-10）**：结局＝仅证据 | 依据＝外部对象不在本机；建议已落地 | 取代者＝无 | 台账＝[legacy/README.md](../README.md)
+> **编者注（2026-11-10 复核）**：本文四项迁移建议已全部落地：MCP 自愈/命名/断线保注册、Skill 工具化（两段式加载）、子 Agent 任务持久化/lost 语义/输出双轨/resume/终态通知、swarm `dispatch_subagent_batch`（见 `docs/legacy/2026-11-05-路线图.md` §一、`docs/status/README.md` 功能状态总表）。原评估所引外部参考仓库已不在本机，本文仅作决策留痕。
 
 - 日期：2026-07-29
 - 调研对象：kimi-code（`F:\MyProject_justlove\参考\kimi-code-main`，核心在 `packages/agent-core-v2/src/agent/`）

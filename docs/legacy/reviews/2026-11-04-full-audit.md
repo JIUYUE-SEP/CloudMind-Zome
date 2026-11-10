@@ -1,6 +1,7 @@
 # 全量检查与修复（2026-11-04）
 
 > **状态（归档 2026-11-10）**：结局＝仅证据 | 依据＝8 项已修；1 条结论被 11-05 推翻 | 取代者＝无 | 台账＝[legacy/README.md](../README.md)
+> **编者注（2026-11-10 复核）**：第四节「message.archiveAndRemove 归档行重复……读取侧按 id 去重、不影响正确性」的结论已被 `2026-11-05-logic-conflict-audit.md` P1-4 推翻：读取侧并未在归档内按 id 去重（`memory/recall.ts` 的 readByTopicId、`memory/repositories/message.ts` 的 getArchivedByIds 都不去重），崩溃窗口产生的重复行会被 recall 与历史接口原样返回。该问题截至 2026-11-10 仍未修复（已登记 `NEXT_STEPS.md` K5）。
 
 > 范围：整仓（`services/engine`、`apps/web`、`packages/shared`、`crates/zome-sidecar`、`docs`、CI 配置）。
 > 方法：静态闸门全跑（lint / typecheck / vitest / build / playwright）+ 依赖审计 + 逐模块代码审读（core / provider / tools / memory / handoff / scheduler / api / web），按「静默失效、安全边界、数据一致性」三条线找实质缺陷，每条修复都配回归用例。

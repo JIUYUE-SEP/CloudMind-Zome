@@ -1,6 +1,7 @@
 # CMZ 全面 Review —— 第 2 块：架构完整度
 
 > **状态（归档 2026-11-10）**：结局＝仅证据 | 依据＝已基本闭环；桌面端对象移除 | 取代者＝无 | 台账＝[legacy/README.md](../README.md)
+> **编者注（2026-11-10 复核）**：本文所述「四端架构」（含 desktop）现已收敛为三端（engine + web + sidecar），`apps/desktop` 于 2026-08-19 移除（`docs/legacy/2026-11-05-路线图.md` §四）。协议一致性的三个 Major 已由 `packages/shared/src/protocol.ts` 闭合；worker 生命周期/可观测性/数据流 Major 已由 P3-5、P3-6、P4 批次与 WorkerRegistry 闭合。
 
 > 日期：2026-07-23 | 基线：main @ 1768e96（工作树干净）
 > 基线文档：`docs/架构文档.md`（v2.1）、`README.md`、`docs/design/context-pipeline-v2.md` 模块划分节
