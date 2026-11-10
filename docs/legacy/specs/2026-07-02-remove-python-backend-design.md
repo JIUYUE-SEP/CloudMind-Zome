@@ -2,6 +2,7 @@
 
 > **状态（归档 2026-11-10）**：结局＝已实现 | 依据＝commit `f390431` | 取代者＝无 | 台账＝[legacy/README.md](../README.md)
 > **编者注（2026-11-10）**：清理实际执行提交为 `f390431`（2026-07-12，同日经 `d598752` 合入 main）；「2026-07-02」是设计与计划的成文日期，不是完成日期。清理结果本身成立。
+> **编者注（2026-11-10 复核）**：正文保留项中的 `apps/desktop/`（新版 Tauri 2 桌面应用）已于 2026-08-19 移除（`2f23679`），`workspace/` 目录不存在；成功标准「未合并到 `main`，等待用户审查」是当时的过程要求，清理最终已合入 `main`（`d598752`）。另：成功标准里的 `tests/engine/agent/test_data_source.py` 系笔误，2.1 删除项表格写的是 `tests/engine/agent/test_data_store.py`（以表格为准）；2.2 修改项引用的 `docs/archive/superpowers/specs/2026-06-24-cloudmind-docs-rewrite-design.md` 在本仓不存在，属历史失效引用，按只增不改保留。
 
 > **历史文档 / 已归档**：本规格所述清理已于 2026-07-02 完成，`backend/` 与 `frontend/` 已移除。保留用于追溯历史，不再作为当前架构依据。
 

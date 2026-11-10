@@ -1,6 +1,7 @@
 # 跟进 issue：scheduler 测试在并行负载下 flaky（timing + Windows 文件锁）
 
 > **状态（归档 2026-11-10）**：结局＝已实现 | 依据＝已解决（留作先例） | 取代者＝无 | 台账＝[legacy/README.md](../README.md)
+> **编者注（2026-11-10 复核）**：文末「引擎 289 测试」是 2026-07-17 当日套件规模，勿读作现状——现行测试数字的唯一来源是 `STATUS.md`（2026-11-05 实测 engine 189 文件 / 1830 用例，不含 smoke）。修复本身仍成立：`vi.waitFor` 轮询在 `services/engine/tests/scheduler/scheduler.test.ts`，`renameWithRetry` 现位于 `services/engine/src/plugins/memory/document-store.ts`。
 
 - 创建日期：2026-07-17
 - 来源：feat/code-agent-mode 修复收尾验证时发现

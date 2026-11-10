@@ -2,6 +2,7 @@
 
 > **状态（归档 2026-11-10）**：结局＝部分实现 | 依据＝主体架构成立；桌面端/Rust 三模块已移除；gRPC UDS 未实现 | 取代者＝无 | 台账＝[legacy/README.md](../README.md)
 > **编者注（2026-11-10）**：横幅中的移除日期有误——旧 `backend/` 与 `frontend/` 的实际移除提交为 `f390431`（2026-07-12，非 2026-07-02）；另 Tauri 桌面端已于 2026-08-19 移除（`2f23679`），Rust tokenizer/crypto/sandbox 亦已删除。
+> **编者注（2026-11-10 复核）**：本规格另有五项与现状不符——① ReActLoop 的 Structured Output（强制模型输出最终回复的 JSON Schema）与 Reflection（一轮后自检重试）从未实现，全仓无对应实现；② `createPlan` 未做「先一次 plan 调用生成可执行步骤」，现为按行启发式解析（`services/engine/src/plan/manager.ts:85-87`），群聊「语义匹配、随机选择」亦未迁入新架构；③ gRPC 始终只有 TCP，文中「Unix Domain Socket / Named Pipe（桌面）」从未实现（`packages/shared/src/constants.ts:53` 为 `127.0.0.1:50051`，`services/engine/src/sidecar/client.ts` 只按 host:port 建连）；④ §1 的「原 `main` 保留 Python 项目作为参考」与现实相反：`main` 即 JS 重写线，Python 后端已于 `f390431`（2026-07-12）删除；⑤ 覆盖率目标（引擎核心 ≥70%、前端核心组件 ≥50%）未配置阈值，不可复核。
 
 > **历史文档 / 已归档**：本规格记录 2026-06-24 期间将项目从 Python 后端迁移到 Node.js/TypeScript 新架构的原始设计。迁移已完成，旧 Python 后端（`backend/`）和旧版 Tauri 前端（`frontend/`）已于 2026-07-02 移除。本文档保留用于追溯历史，不再作为当前架构依据。
 

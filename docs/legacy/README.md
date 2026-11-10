@@ -105,9 +105,12 @@
 
 ## 编者注索引
 
-迁移时已为全部 49 篇补文首状态行（内容修正之外的纯标注）。需要追加**编者注**纠正历史结论的篇目（批次 2 处理）：
+迁移时已为全部 49 篇补文首状态行（内容修正之外的纯标注）。需要追加**编者注**纠正历史结论的篇目（批次 2/3 处理）：
 
 - 6 篇有归档横幅：js-rewrite plan/spec、remove-python plan/spec（移除日期实为 2026-07-12）、code-agent-mode plan/spec（引擎侧已全链移除，横幅"已实现"失真）。
-- 12 篇 reviews：`2026-07-17-code-agent-mode-review`、`2026-07-17-context-pipeline-phase1-review`、`2026-07-20-architecture-review`、`2026-07-23-full-review-体验/安全/功能/架构`、`2026-07-23-p0-阶段review`、`2026-07-27-p1-阶段review`、`2026-08-19-full-audit`、`2026-11-01-docs-completeness-audit`、`2026-11-04-full-audit`。
+- 14 篇 reviews：`2026-07-17-code-agent-mode-review`、`2026-07-17-context-pipeline-phase1-review`、`2026-07-20-architecture-review`、`2026-07-23-full-review-体验/安全/功能/架构/文档`、`2026-07-23-p0-阶段review`、`2026-07-27-p1-阶段review`、`2026-07-29-kimi-code-migration-assessment`、`2026-08-19-full-audit`、`2026-11-01-docs-completeness-audit`、`2026-11-04-full-audit`。
+- 2026-11-10 复核批（剩余 P2 另单）：4 篇在既有横幅注之后追加复核注——js-rewrite plan/spec（未落地/被简化项、gRPC 仅 TCP、`@mindcloud` 包名、原 main 口径）、remove-python plan/spec（旧机器绝对路径、`test_data_source.py` 笔误、失效引用）；另 6 篇新增首条注——`plans/2026-07-29-kimi-code-migration-plan`（resume/通知被替代、Skill 二期未做、L6-ext 已封口）、`plans/2026-08-14-cordis-plugin-migration`（P0–P9 已落地；ApiContext/approval-audit/`cordis-primer`/dsh 路径）、`plans/2026-08-25-generate-image-tool-plan`（工具数 13/14 → 15）、`plans/2026-08-26-tool-catalog-plan`（LRU 取回序）、`plans/2026-08-26-blurb-management-v3-plan`（`pages/settings.tools.vue` 口径）、`issues/2026-07-17-scheduler-flaky`（「289 测试」为当时口径，数字以 `STATUS.md` 为准）。
+
+> 审计 P2-12 的目标 spec 已升格为现行合同 `docs/design/07-tool-catalog.md`（「内置 14 工具」口径待按现行合同修正）；P2-13 的 spec 侧同理落在 `docs/design/09-blurb-management.md`。二者不属 legacy「只增不改」的编者注范围。
 
 > 编者注只追加在对应文件状态行之后，不改正文。

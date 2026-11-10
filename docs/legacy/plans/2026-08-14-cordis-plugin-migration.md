@@ -1,6 +1,7 @@
 # CMZ Cordis 插件化迁移方案（阶段 0：只读侦察 + 设计）
 
 > **状态（归档 2026-11-10）**：结局＝已实现 | 依据＝`689f1bf`…`8d587aa` | 取代者＝无 | 台账＝[legacy/README.md](../README.md)
+> **编者注（2026-11-10 复核）**：性质栏「本单不含实现代码」指其作为阶段 0 交付物的成文范围，勿读作未实施——P0–P9 已全部落地（`689f1bf`…`8d587aa`，2026-08-14 → 2026-08-17），`services/engine/src/bootstrap.ts` 现为 186 行薄组合根，挂载 23 个内部插件。实现与本文的差异：① `ApiContext` 未按字面「解散」，而是保留为路由面向契约（`services/engine/src/api/context.ts`）；② approval-audit 落地为 `services/engine/src/plugins/approval-audit/` 的 helper 模块（仅导出审计函数），不是独立 ctx 服务，bootstrap 不挂载它。引用面：本文引用的 `docs/cordis-primer.md` 在本仓不存在（规划期外部参考）；证据行里的 dsh 仓库绝对路径（`F:\MyProject_justlove\参考\deepseek-harness-master`）是外部参考仓库路径，本仓不可达。
 
 - 日期：2026-08-14
 - 范围：`services/engine`（bootstrap.ts 657 行手工接线 → Cordis 插件树）

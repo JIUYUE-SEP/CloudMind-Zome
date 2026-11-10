@@ -1,6 +1,7 @@
 # 按需工具目录实施计划（依据 spec 2026-08-26）
 
 > **状态（归档 2026-11-10）**：结局＝已实现 | 依据＝`137e499` | 取代者＝无 | 台账＝[legacy/README.md](../README.md)
+> **编者注（2026-11-10 复核）**：正文「loaded set 上限 16，LRU（取回/使用刷新序）」未按字面实现——现行机制为**取回序 LRU、不接执行缝刷新**（成本裁定，见 `docs/legacy/2026-11-05-路线图.md` §一「Agent 引擎」条）：`services/engine/src/core/dynamic-tool-loader.ts` 的 `touch()` 只在 `load()` 取回/重复取回时刷新 MRU，工具执行不刷新。上限 16 与「第 15 件内置」的记载仍成立。
 
 - 日期：2026-08-26
 - 范围：`services/engine`（context/core/tools + 测试）、`docs`

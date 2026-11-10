@@ -1,6 +1,7 @@
 # kimi-code 四大功能迁移 CMZ 实施计划
 
 > **状态（归档 2026-11-10）**：结局＝已实现 | 依据＝`3da6b00`…`efe15e0` | 取代者＝无 | 台账＝[legacy/README.md](../README.md)
+> **编者注（2026-11-10 复核）**：各实施阶段与 Skill 一期均已落地（`3da6b00`/`4ac0f7f`/`d2d8c87`/`30ab2b2`/`65d0253`/`efe15e0`），但正文有三处被后续实现替代或未做——① 阶段 4 的「失败/超时 subagent 可续跑（保留上下文）」与 `dispatch_subagent` 的 `resume` 参数最终改为 REST `POST /agents/:agentId/subagents/:taskId/resume` + 同简报重跑（`services/engine/src/api/routes/subagents.ts`；`dispatch_subagent` 无 `resume` 参数）；② 完成通知改走 `enqueueSystemNotice` 通用注入通道，而非「复用群聊消息通道」；③ 阶段 5 二期的 `$ARGUMENTS` 展开、`skills/catalog.ts` 块渲染、`delivery: "steer"`、嵌套深度传参均未实施（现 `skill` 工具正文原样返回，无 `skills/catalog.ts`）。另：风险节「L6-ext 裁剪从预留变刚需——阶段 3 后评估是否提前」已于 2026-08-26 封口（`8e2dd76`，见 `docs/legacy/plans/2026-08-26-l6ext-tool-trim-plan.md`）。
 
 > 依据：`docs/archive/reviews/2026-07-29-kimi-code-migration-assessment.md`（迁移形式/耦合度/落点均出自该报告，行号证据在其中）。
 > 执行方式：每阶段一个 Kimi 任务包，走五道工序（实现 → vivi 亲验 → 独立 review → 修复 → 复验）+ 验收三件套（lint/typecheck/test）。

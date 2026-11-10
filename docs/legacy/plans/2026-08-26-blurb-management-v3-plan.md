@@ -1,6 +1,7 @@
 # blurb 管理 v3 实施计划
 
 > **状态（归档 2026-11-10）**：结局＝已实现 | 依据＝`894afd5`/`ba9d926` | 取代者＝无 | 台账＝[legacy/README.md](../README.md)
+> **编者注（2026-11-10 复核）**：正文的 `pages/settings/tools.vue`（含范围栏 `settings/tools.vue`）路径口径与实现不符——实际文件为 `apps/web/pages/settings.tools.vue`，用 `definePageMeta({ path: "/settings/tools" })` 钉死路由；路由结果一致，仅文件名写法不同。配套设计规格已迁为现行合同 `docs/design/09-blurb-management.md`，沿用了同一写法。
 
 - 日期：2026-08-26
 - 范围：`services/engine`（store/loader/agents/routes + 测试）、`apps/web`（settings/tools.vue + 入口 + 测试）、`docs`

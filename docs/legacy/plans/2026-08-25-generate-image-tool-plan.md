@@ -1,6 +1,7 @@
 # generate_image 生图工具落地计划（阶段 0 侦察 + 设计 + 分阶段实施）
 
 > **状态（归档 2026-11-10）**：结局＝已实现 | 依据＝`1ad2acd` | 取代者＝无 | 台账＝[legacy/README.md](../README.md)
+> **编者注（2026-11-10 复核）**：文中工具数是当时快照——「当前 13 个」「第 14 个」「工具数 13 → 14」现为 15 件内置工具（`load_tool` 于 2026-08-26 成为第 15 件，见 `services/engine/src/tools/builtin/index.ts`）；现行数字以 `STATUS.md` 与 `docs/design/01-architecture.md` 为准。另：正文两条开放点（下载链 SSRF 残余加固、puppet/蓝图接线 imageProvider）至今仍未收口。
 
 - 日期：2026-08-25
 - 范围：`services/engine`（工具/provider/路由）、`apps/web`（工具卡渲染 + 代理）、`packages/shared`（无改动，字段已齐）、`docs`
