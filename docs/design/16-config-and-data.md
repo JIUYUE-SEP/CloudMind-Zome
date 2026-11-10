@@ -160,7 +160,7 @@ DATA_DIR/  （独立 dev（pnpm dev 直跑 engine）默认 ~/.cloudmind-zome；
 
 > 目录统一（P1-3）：sidecar 解析出的数据目录是权威源——supervisor spawn
 > engine 时注入 `CLOUDMIND_DATA_DIR`（sidecar 不运行时 engine 用自身缺省）。
-> 旧默认目录 `~/.cloudmind-zome` 的数据由 sidecar 启动时一次性迁移（已显式设置 `CLOUDMIND_DATA_DIR` 时该迁移直接跳过——按新目录自建，不做合并；2026-11-10 代码审计 C4-05）
+> 旧默认目录 `~/.cloudmind-zome` 的数据由 sidecar 启动时一次性迁移（已显式设置 `CLOUDMIND_DATA_DIR` 时该迁移直接跳过——按新目录自建，不做合并；2026-11-10 代码审计 C4-05）。**目录选择口径**：engine 自启 sidecar 时以 engine 的 `CLOUDMIND_DATA_DIR`/默认目录为准（`env` 已注入 ⇒ 迁移不触发），手动启动的 sidecar 才会解析旧默认目录并迁移——「谁先启动谁定目录」，两棵树不合并。
 > （`migrate_legacy_data_dir`）。
 
 ## 4. 相邻设计合同

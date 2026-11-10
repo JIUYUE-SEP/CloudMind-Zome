@@ -9,7 +9,7 @@ supersedes: []
 superseded_by: null
 ---
 
-# sidecar 自启唤醒设计规格（瘦身版）
+# sidecar 自启唤醒设计规格（瘦身版）
 
 > 本文是 §10 设计合同；原则与不变量见 `DESIGN.md`，当前数字见 `STATUS.md`，历史版本见 `docs/legacy/`。
 
@@ -30,7 +30,7 @@ sidecar（向量记忆）在桌面端时代由壳拉起；桌面端砍掉后无�
 3. **二进制发现序**：`ZOME_SIDECAR_BIN` 环境变量 → 仓内 `crates/zome-sidecar/target/release/zome-sidecar` → `target/debug/zome-sidecar` → PATH `zome-sidecar` → `cargo run --manifest-path crates/zome-sidecar/Cargo.toml` 兜底；全灭 → **warn 一次 + 按 sidecar 缺席降级**（引擎照常，恒等语义不破）。
 4. **异步拉起不阻塞**：engine 主启动不等 sidecar 就绪——spawn 后健康检查自然接管（向量检索本就按健康降级）；spawn 失败（ENOENT/EACCES）记 error 并降级，不重试风暴。**运行期退出只 warn、不重启**（同属「不重试风暴」）：退出期间向量检索降级为空，进程恢复后客户端按 `isAvailable` 的 10s 可用性缓存重新探活自动接回（无需重启 engine）。本单的「管生命周期」= 启动 / 纳用 / 关停，**不含崩溃拉活**。
 5. **关停按平台**：POSIX 两段式——engine shutdown 时对子进程 SIGTERM → 5s 超时升级 SIGKILL；Windows 单步 `taskkill /pid /T /F`（无优雅窗口，索引完整性由 append 落盘与启动 compaction 兜底）；**浮空 promise 禁令**（全部 .catch）；engine 崩溃时 sidecar 侧收编监控的既有语义兜底（`watch_node_health` 的 restart/退出级联）。
-6. **环境注入**：spawn env 传 `ZOME_SIDECAR_ADDR`（缺省 127.0.0.1:50051）、`CLOUDMIND_DATA_DIR`、`ZOME_LOG_LEVEL`；stdio pipe 进 pino（warn 级）。
+6. **环境注入**：spawn env 传 `ZOME_SIDECAR_ADDR`（缺省 127.0.0.1:50051）、`CLOUDMIND_DATA_DIR`、`ZOME_LOG_LEVEL`；stdio pipe 进 pino（warn 级）。**已知限制（2026-11-10 代码审计）**：`ZOME_SIDECAR_ADDR` 目前只被 engine 客户端消费，sidecar 服务端监听端口硬编码 50051（`crates/zome-sidecar` 的 `serve()`）——用户改端口会表现为全部向量调用 UNAVAILABLE 并静默降级；gRPC 为明文、无 token/TLS（本地单用户信任模型，边界见 §17 §2），监听端口与鉴权规则待后续修。
 7. **测试**：发现序/纳用短路/降级链/关停按平台（POSIX 两段式 / Windows 单步）/恒等（开关关零 spawn 调用）单测；真 sidecar 集成走 smoke 档（`vitest.smoke.config.ts` 先例，`test:sidecar`）。
 
 ## 3. 验收
