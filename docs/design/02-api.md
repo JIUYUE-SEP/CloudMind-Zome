@@ -9,7 +9,7 @@ supersedes: []
 superseded_by: null
 ---
 
-# CloudMind Zome Engine API
+# CloudMind Zome Engine API
 
 > 本文是 §2 设计合同；原则与不变量见 `DESIGN.md`，当前数字见 `STATUS.md`，历史版本见 `docs/legacy/`。
 
@@ -68,8 +68,8 @@ Swagger UI 包含所有 REST 端点的摘要、标签和参数说明，可用于
 | `twoPassCompression` | boolean | false | 双程压缩开关：开启后压缩先产草稿再修订（第二程失败回退草稿，永不更差）；缺省关（灰度） |
 | `subagentNotify` | boolean | true | subagent 任务终态（completed/failed）向 owner 注入 `[系统通知]` 感知回合；notified 幂等只发一次 |
 
-> `persona`（必填，string）是编辑器「人设」页写入的人格侧写，注入 L1：SOUL.md 仍是默认模板时 persona **取代**模板，SOUL.md 已自定义时作为「# 人设补充」段追加（合成规则见架构文档「L1 人格层合成」）。
-> 算力与生图相关字段（`providerId` / `modelId` / `fallbackProviderIds` / `embedderProviderId` / `embedderModelId` / `imageProviderId` / `imageModelId` / `temperature` / `topP`）见 §Compute 与架构文档 §6.2。
+> `persona`（必填，string）是编辑器「人设」页写入的人格侧写，注入 L1：SOUL.md 仍是默认模板时 persona **取代**模板，SOUL.md 已自定义时作为「# 人设补充」段追加（合成规则见 §4《ContextPipeline 分层与降级》§8.3「L1 人格层合成」）。
+> 算力与生图相关字段（`providerId` / `modelId` / `fallbackProviderIds` / `embedderProviderId` / `embedderModelId` / `imageProviderId` / `imageModelId` / `temperature` / `topP`）见 §Compute 与 §16《配置系统与数据目录（config.json / Provider 装配 / DATA_DIR）》§2。
 > 非法取值由引擎归一并 warn：`topicMessageThreshold < 4` clamp 到 4；`semanticTopK < 1` 重置为默认值 10。ID 仅允许 `[a-zA-Z0-9_-]{1,64}`。
 
 ### Files（agent 工作区文件，只读）
@@ -151,7 +151,7 @@ Swagger UI 包含所有 REST 端点的摘要、标签和参数说明，可用于
 
 ### Handoffs（换班移交）
 
-上下文水位撞顶（90%）时本轮不静默死亡，而是产出 `[交接书]` system 消息并进入**自动续跑**（换班移交，见架构文档 §4.3）。以下 REST 端点读写控制面 `handoff-state.json`：
+上下文水位撞顶（90%）时本轮不静默死亡，而是产出 `[交接书]` system 消息并进入**自动续跑**（换班移交，见 §12《核心运行时（AgentWorker / ReAct / 换班移交）》§3）。以下 REST 端点读写控制面 `handoff-state.json`：
 
 - `GET /handoff?agentId=xxx&sessionId=xxx` — 列出换班移交记录（过滤条件可选；按 updatedAt 升序）。每条返回：`{ id, agentId, sessionId, reason, status, shift, maxShifts, bookMessageId, bookText, used, window, createdAt, updatedAt, resumeJobId?, abortReason?, chainId? }`——`status` 为 `pending | scheduled | running | completed | aborted | fused | lost`；`chainId` 为链代际标记（随 record 持久化，重启后闩锁/对账仍可追溯）；`bookText` 在 list 端点为**摘要**（截 500 字符 + `bookTextTruncated` 标记），全文经 `GET /handoff/:id/book` 按需读取
 - `GET /handoff/:id/book` — 读取单条记录的交接书全文（未知 id 返回 404）

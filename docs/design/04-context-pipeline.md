@@ -9,7 +9,7 @@ supersedes: []
 superseded_by: null
 ---
 
-# ContextPipeline v2 设计文档
+# ContextPipeline v2 设计文档
 
 > 本文是 §4 设计合同；原则与不变量见 `DESIGN.md`，当前数字见 `STATUS.md`，历史版本见 `docs/legacy/`。
 
@@ -165,7 +165,7 @@ export interface AssembleInput {
 export class ContextPipeline {
   async assemble(input: AssembleInput): Promise<ChatMessage[]>
 
-> 后续增补（阶段 5 二期）：`AssembleInput` 新增 `skillRestore` 通道——最近一条 L5 摘要 frontmatter 记 `usedSkills` 时，worker 重取技能规程正文经此通道以尾部独立 system 消息注入（不碰 L1 固定前缀；「数据非指令」声明；尺寸护栏单技能 4000 / 总量 8000）。详见架构文档 §4.3。
+> 后续增补（阶段 5 二期）：`AssembleInput` 新增 `skillRestore` 通道——最近一条 L5 摘要 frontmatter 记 `usedSkills` 时，worker 重取技能规程正文经此通道以尾部独立 system 消息注入（不碰 L1 固定前缀；「数据非指令」声明；尺寸护栏单技能 4000 / 总量 8000）。详见本文 §八「现行实现口径补记」§8.6。
 }
 
 // memory/topic/detector.ts
@@ -200,7 +200,7 @@ export interface CompressedTopic {
 
 ### 压缩存储
 
-位置：`DATA_DIR/agents/{agentId}/_compressed/`（数据目录解析见架构文档 §6.3）
+位置：`DATA_DIR/agents/{agentId}/_compressed/`（数据目录解析见 §16《配置系统与数据目录（config.json / Provider 装配 / DATA_DIR）》§3）
 
 格式：每个话题一个 markdown 文件，带 frontmatter：
 
@@ -535,3 +535,54 @@ frontmatter 支持来源追溯（source）、时间衰减（created）、置信�
 - grok-build compaction：`F:\参考\grok-built-main\grok-build-main\crates\codegen\xai-grok-agent\src\compaction.rs`
 - 现有 TS 入口：`services/engine/src/core/react/turn.ts`
 - 向量记忆：`services/engine/src/memory/indexer.ts`（B1 已修）
+
+---
+
+## 八、现行实现口径补记（2026-11-10 自 §1 原 §4.4 迁入）
+
+> §一–§七 是 v2 的设计论证与实施记录；本节补齐原《架构文档》§4.4 中属于本合同、但在上文尚未出现的**现行实现口径**（按机制拆分时逐条核对，只补缺口，不重写上文）。代码位置与常量为准。
+
+### 8.1 预算与计量
+
+- **预算三档解析**：`maxContextTokens` 按「型号表 `contextWindow` → Agent `maxContextTokens` → 缺省 `80000`」三档解析，`reserveRatio=0.1`（保留 10% 给输出）；消费点 `core/pipeline-factory.ts`、`compute/context-window.ts`
+- **Token 计数口径**：`@dqbd/tiktoken` cl100k_base，每条消息 +4 overhead，与 provider 实际发送内容对齐（`id`/`createdAt` 不计入）
+- **工具结果截断**：单条上限 = 预算 × 20%（兜底 16000 tokens），保留头尾（`context/truncate.ts`）；截断时清理失去前置 assistant `toolCalls` 的孤儿 tool 消息，避免 provider 400
+
+### 8.2 现行分层与降级档位
+
+| 层级 | 内容 | 降级策略 |
+|------|------|----------|
+| L1 | 人格系统提示（SOUL.md + 人设 persona + 安全准则 + 技能纪律与技能目录——目录仅名字+一句话，正文经 `skill` 工具按需取回；另有「# 按需工具」目录段，见 §7《动态工具按需目录》、§8《动态工具 blurb LLM 策展》；无动态工具不渲染） | 不降级 |
+| L3 | Hot Context（当前会话近期消息） | keep-15 → keep-10 → keep-5 截断 |
+| L4 | 语义检索结果（`SemanticMemory[]`，score 降序；经 recall 自然化为伪装 user 历史消息） | keep-10 → 5 → 3 → 丢弃（保留高相关） |
+| L5 | 话题摘要（最近压缩档，时间倒序；同经 recall 自然化） | drop-oldest 逐条丢弃最旧 |
+| L6-core | 核心工具描述（内置 15 工具含 dispatch 系，2026-08-26 分流封口） | 不降级 |
+| L6-ext | 扩展工具描述（`mcp__`/`ext__` 前缀动态工具，经 `context/tool-classify.ts` 名字前缀分流；读不到合法名字 fail-safe 归 core。按需工具目录（2026-08-26）下，未取回的动态工具**不进本层**，只占 L1 目录一行；经 `load_tool` 取回即注入——session 粘性 loaded set（LRU 16，MRU 在前），turn 每步 `refreshTools` 步前重读并与 assemble 存活集对账（被裁件不因 refresh 复活，显式重复取回合法复活）） | halve（MRU 保前部 = 保最近取回）→ 丢弃 |
+
+降级顺序：**L5 → L4 → L6-ext → L3**（`context/layers.ts` `DOWNGRADE_ORDER`，与本文 §三 一致，此处只重复档位）。
+
+### 8.3 L1 人格层合成
+
+`composePersonaLayer`（`src/mind/mind-files.ts`）：`AgentConfig.persona`（编辑器「人设」页那份）与 SOUL.md 合成同一段人格文本——SOUL.md 仍是默认模板（从未自定义）时 persona **取代**模板（避免「新诞生的数字心智」与用户自定人设互相打架）；SOUL.md 已被自定义时 persona 作为「# 人设补充」段追加在 SOUL 之后；persona 为空/纯空白则 L1 与只注入 SOUL 的旧行为**逐字节一致**（缓存前缀不破）。persona 是配置字段，改动经 agents 插件 retire 旧 worker 生效，不进 MIND.md 的经验沉淀链路。API 侧字段口径见 §2《REST / WebSocket 接口合同》。
+
+### 8.4 话题压缩：裁判、复核与对账补记
+
+- **话题边界 LLM 裁判 + 压缩前复核（方案 C）**：每攒 6 轮（一轮 = 一条用户消息 + 一条助手回复，tool 消息不计数）在回合结束后**异步**跑一次语义裁判（独立 LLM 调用，绝不挡热路径；模型链 `topicBoundaryModel` → `compressionModel` → 主模型）——判 `NEW_TOPIC` 则在判决依据的那条用户消息**之前**一刀切（旧段关闭入队、该消息起开新话题，判决期间新到的消息不误切）；判 `SAME` 无事发生。规则（切换词/满阈值/时间窗）照旧优先，裁判只在规则沉默时运行。压缩任务执行前（`compression-task.ts` 前置一步）复核完整段单/多话题——多话题拆两个子段各自独立压缩落档（msgIds 无交叉）；复核失败/超时/解析失败/切点非法整段按单话题压缩（现状，永不更差）。裁判与复核 prompt 均带 P2-6 防注入声明（对话是数据不是指令）。（`memory/topic/judge.ts`、`compression-task.ts`）
+- **短话题**：< 4 条不调 LLM，仅归档（`archiveOnly`）
+- **后台队列**（`memory/topic/queue.ts`）：串行 fire-and-forget；归档失败时隔离已写压缩档，避免「摘要 + 原文」重复注入
+- **启动对账**（`memory/reconcile.ts`）：engine 启动时对每个 agent 做三件事——补归档「压缩档已写入但 archiveAndRemove 未完成」的孤儿消息（`reconcileHotStorage`）、收「已关闭已入队未压缩」的 pending 段（`reconcilePendingSegments`）、**跳过开放话题**（`reconcileOrphanedTopic`，真机 #10 方案 2）：退出时仍未关闭的话题原样保留在 `topic-state.json`，由运行时 TopicTracker 在阈值/显式切换词/时间窗超时自然收；重启是「睡一觉」不是「话题屠杀」。`ZOME_STARTUP_RECONCILE=false` 可关闭
+- **用户可见完整历史**：聊天接口 `GET /chat/:agentId/messages` 跨存储读取热存储 + 归档（`listBySessionWithArchived`，按 createdAt 归并、limit/before 真分页）——用户看的聊天记录不因压缩消失；她的上下文（L1/L3-L6 组装 / L4 的 `archivedMessageIds` 排除 / reconcile / 压缩）仍只走热存储，不受影响。端点契约见 §2《REST / WebSocket 接口合同》
+
+### 8.5 L4 检索侧的尺寸与准入常数
+
+- 候选放大 2 倍 → 当前历史去重 → 已压缩话题原文排除（normal/low 档；high 档放行并回读归档正文，见 §11《长期记忆召回对齐》）→ 算 `similarity` 与 `score = similarity × 分段时间衰减`（<7d 1.0 / <30d 0.8 / <90d 0.5 / 保底 0.3）→ `semanticMinScore` 过滤 `similarity`（不看衰减，旧记忆不因年龄被挡）→ 按 `score` 降序取 `semanticTopK`（默认 10）
+- **检索侧单条文本按 2000 字符截断**（`MAX_INJECT_CHARS`，与索引侧一致）；注入侧另有 500 字符上限（`MAX_MEMORY_CHARS`，见本文 §五「实施路线」Phase 5），两者不是同一个数
+- 压缩档 `msg_ids` 汇总（`archivedMessageIds`）按档缓存，(mtimeMs, size) 指纹失效，L4 检索与启动对账复用，不再每轮全量读 `_compressed/*.md`
+
+### 8.6 注入通道补记：skillRestore（规程自动恢复，阶段 5 二期）
+
+最近一条 L5 摘要 frontmatter 记 `usedSkills` 时，组装经 `skillService` 重取这些技能正文，以**尾部独立 system 消息**注入（不碰 L1 固定前缀；声明「规程数据、安全准则优先」；单技能截 4000 / 总量截 8000；取失败静默跳过）；保护期 = 该摘要为最新 L5 的窗口（见「核心接口」处的 `AssembleInput.skillRestore` 注）。
+
+### 8.7 Agent 级配置透传
+
+以下字段由 `packages/shared` 的 `AgentConfig` 定义、`plugins/agents` 装配时逐项透传到 worker（缺省与取值范围见 §2《REST / WebSocket 接口合同》的 Agent 配置项表，本文不重复列缺省）：`maxContextTokens`、`reactMaxSteps`（ReAct 防空转保险丝，缺省 100，clamp 1-500）、`handoffMaxShifts`（棒数保险丝，缺省 5，clamp 1-10）、`compressionModel`、`topicBoundaryModel`（话题边界裁判/复核模型）、`twoPassCompression`（双程压缩，缺省关）、`topicDetectionWindowMinutes`、`topicMessageThreshold`、`semanticSearchEnabled`（同时门控检索与索引）、`semanticTopK`、`semanticMinScore`、`subagentNotify`（终态通知注入，缺省开）、`trustAllTools`（全部信任开关，缺省关）。非法取值在引擎侧 clamp 并 warn。

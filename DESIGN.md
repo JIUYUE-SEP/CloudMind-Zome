@@ -3,7 +3,7 @@
 > **状态**：现行（设计合同）｜**适用版本**：2.0.0｜**最后核实**：2026-11-10
 > **读者**：改代码的人 / AI agent｜**本文不负责**：机制细则（见 `docs/design/`）、数字与验证状态（见 `STATUS.md`）、版本历史（见 `CHANGELOG.md`）
 > **编号纪律**：§ 编号永久冻结，不重排、不复用；文件名前缀 = § 号（`01-architecture.md` ↔ §1）。代码注释、测试、门禁里的 `§N` 引用都指这套编号。
-> **两层设计**：本文只放总览与合同（原则 / 不变量 / 索引 / 不做清单 / 关键决策）；机制细则在 `docs/design/`，冲突时以本文不变量为准，且必须同提交修订。
+> **两层设计**：本文只放总览与合同（原则 / 不变量 / 索引 / 不做清单 / 关键决策）；机制细则在 `docs/design/`，冲突时以本文不变量为准，且必须同提交修订。`docs/design/` 里 §1 是总览与启动链（入口），§2–§3 是接口与工程合同，§4–§17 是**一机制一篇**的机制合同——同一类事实只在对应那篇维护，其余引用而不抄写。
 
 ## 0. 核心原则（按优先级排序）
 
@@ -19,7 +19,7 @@
 | § | 主题 | 状态 | 文件 | 代码入口 |
 |---|---|---|---|---|
 | §0 | 核心原则 | 本文 | — | — |
-| §1 | 系统架构与启动链 | 现行 | [01-architecture.md](docs/design/01-architecture.md) | `services/engine/src/bootstrap.ts` |
+| §1 | 系统总览与启动链 | 现行 | [01-architecture.md](docs/design/01-architecture.md) | `services/engine/src/bootstrap.ts` |
 | §2 | REST / WebSocket 接口合同 | 现行 | [02-api.md](docs/design/02-api.md) | `services/engine/src/api/server.ts` |
 | §3 | 工程约定与开发流程 | 现行 | [03-engineering.md](docs/design/03-engineering.md) | `package.json`、`scripts/verify-local.mjs` |
 | §4 | ContextPipeline 分层与降级 | 现行 | [04-context-pipeline.md](docs/design/04-context-pipeline.md) | `services/engine/src/context/pipeline.ts` |
@@ -30,6 +30,12 @@
 | §9 | blurb 管理面 v3 | 现行 | [09-blurb-management.md](docs/design/09-blurb-management.md) | `services/engine/src/core/tool-catalog-service.ts` |
 | §10 | sidecar 自启唤醒 | 现行 | [10-sidecar-autostart.md](docs/design/10-sidecar-autostart.md) | `services/engine/src/sidecar/autostart.ts` |
 | §11 | 长期记忆召回对齐 | 现行 | [11-memory-recall.md](docs/design/11-memory-recall.md) | `services/engine/src/context/semantic.ts` |
+| §12 | 核心运行时（AgentWorker / ReAct / 换班移交） | 现行 | [12-runtime.md](docs/design/12-runtime.md) | `services/engine/src/core/agent-worker.ts`、`services/engine/src/core/react/turn.ts`、`services/engine/src/handoff/registry.ts` |
+| §13 | 记忆存储与向量索引 | 现行 | [13-memory-storage.md](docs/design/13-memory-storage.md) | `services/engine/src/plugins/memory/document-store.ts`、`services/engine/src/memory/repositories/message.ts`、`services/engine/src/memory/indexer.ts` |
+| §14 | 工具系统（内置工具 / 审批 / 执行上限 / MCP / 傀儡型号） | 现行 | [14-tools.md](docs/design/14-tools.md) | `services/engine/src/tools/builtin/index.ts`、`services/engine/src/tools/mcp/wrapper.ts`、`services/engine/src/subagent/puppet-models.ts` |
+| §15 | 通信协议（WebSocket / 群聊路由） | 现行 | [15-communication.md](docs/design/15-communication.md) | `services/engine/src/api/ws/handler.ts`、`services/engine/src/api/ws/validation.ts`、`services/engine/src/conductor/conductor.ts` |
+| §16 | 配置系统与数据目录（config.json / Provider 装配 / DATA_DIR） | 现行 | [16-config-and-data.md](docs/design/16-config-and-data.md) | `services/engine/src/config/repository.ts`、`services/engine/src/config/crypto.ts`、`services/engine/src/provider/protocols/index.ts` |
+| §17 | 错误处理、安全模型与已知限制 | 现行 | [17-errors-and-security.md](docs/design/17-errors-and-security.md) | `services/engine/src/provider/protocols/shared.ts`、`services/engine/src/config/auth-token.ts`、`services/engine/src/tools/project-paths.ts` |
 
 状态机：`草稿 → 现行 → 已修订 → 已废弃`。`已废弃` 必须填 `superseded_by`，替代方在 front-matter 的 `supersedes` 里反向登记（门禁 P0 检查双向）。
 
@@ -72,3 +78,4 @@
 | 2026-11-10 | 架构文档 / API / 开发指南迁入 `docs/design/`（§1–§3），受 P0/P1 覆盖 | 高漂移文档纳入同提交纪律 | 旧路径失效，legacy/README 提供映射 |
 | 2026-11-10 | AGENTS.md 入库（`.gitignore` 例外） | AI agent 指引唯一来源 | 新增维护面 |
 | 2026-11-10 | CHANGELOG 只记版本级事实 | 与 web `/changelog` 分工，避免第三处事实源 | 发布时追加 |
+| 2026-11-10 | 架构文档按机制拆分 §12–§17、§1 收敛为总览与启动链 | 单一机制单篇维护，减少跨机制漂移；编号冻结下只新增不复用 | 新增 6 份设计合同与 P1 归属（`code:` 各三路径，全仓唯一） |
