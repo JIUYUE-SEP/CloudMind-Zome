@@ -4,7 +4,7 @@ title: "Intermind 人形间私信"
 status: 现行
 since: 2.0.0
 verified: 2026-11-10
-code: ["services/engine/src/intermind/service.ts"]
+code: ["services/engine/src/intermind/service.ts", "services/engine/src/tools/builtin/send_private_message.ts", "services/engine/src/api/routes/intermind.ts"]
 supersedes: []
 superseded_by: null
 ---
@@ -12,6 +12,7 @@ superseded_by: null
 # Intermind 一期：人形间私信（设计定案 2026-08-03）
 
 > 本文是 §6 设计合同；原则与不变量见 `DESIGN.md`，当前数字见 `STATUS.md`，历史版本见 `docs/legacy/`。
+> 2026-11-10 对账修正：补 `read_private_messages` 分页/上限与私信正文上限；删不可复核的"E2E 已验证"表述；`code:` 归属补工具与 REST 路由。
 
 ## 背景与线程哲学
 
@@ -22,7 +23,7 @@ superseded_by: null
 
 Intermind 是**两个独立人形作为「她和她」说话**——对方是另一个主体，不是工具、不是分身。
 
-地基：`enqueueSystemNotice` + 感知回合链路（E2E 已验证）；`Session.type` 已有 `"intermind"` 占位值。
+地基：`enqueueSystemNotice` + 感知回合链路（自动化 e2e 未覆盖 Intermind，见测试目录；链路见 §12）；`Session.type` 已有 `"intermind"` 占位值。
 
 线程哲学：**意识单线程**——每个 agent 一个串行队列，一个回合只有一个主人；并行给手脚、不给灵魂。私信唤醒因此必须是「入队一轮感知」而不是并行打断：信到→进接收方队列→按队列顺序触发感知回合。
 
@@ -58,7 +59,7 @@ Intermind 是**两个独立人形作为「她和她」说话**——对方是另
 - sourceId：`default`（接收方主会话，与前端私聊 WS/REST 缺省会话同口径）——主会话只见这一条通知，来信原文只进 intermind 线程（防同一封信双注入）；
 - 感知回合经既有串行队列入队：忙碌排队、空闲即感知，不插队、不并行。
 
-摘要截断时，通知末尾追加读全文指引（`read_private_messages`，`from: {senderId}`）——感知回合可用它从 `intermind:<senderId>` 取完整来往信件（含方向/时间/全文，免审批、需白名单授权、傀儡硬禁；对端无会话返回空列表）。
+摘要截断时，通知末尾追加读全文指引（`read_private_messages`，`from: {senderId}`）——感知回合可用它从 `intermind:<senderId>` 取完整来往信件（含方向/时间/全文，免审批、需白名单授权、傀儡硬禁；对端无会话返回空列表；工具缺省返回最近 50 封、上限 200，`before` 游标跨热存储+归档逐页向前翻，长线程需多次调用）。单封私信正文上限 10000 字符（`send_private_message`）。
 
 ### 搭车（ride）
 

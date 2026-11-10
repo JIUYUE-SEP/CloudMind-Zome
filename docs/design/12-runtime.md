@@ -4,7 +4,7 @@ title: "核心运行时（AgentWorker / ReAct / 换班移交）"
 status: 现行
 since: 2.0.0
 verified: 2026-11-10
-code: ["services/engine/src/core/agent-worker.ts", "services/engine/src/core/react/turn.ts", "services/engine/src/handoff/registry.ts"]
+code: ["services/engine/src/core/agent-worker.ts", "services/engine/src/core/react/turn.ts", "services/engine/src/handoff/registry.ts", "services/engine/src/handoff/manager.ts", "services/engine/src/handoff/state.ts", "services/engine/src/handoff/resume-loop.ts", "services/engine/src/core/react/handoff-book.ts"]
 supersedes: []
 superseded_by: null
 ---
@@ -12,6 +12,8 @@ superseded_by: null
 # 核心运行时（AgentWorker / ReAct / 换班移交）
 
 > 本文是 §12 设计合同；总览与不变量见 [DESIGN.md](../../DESIGN.md)，当前数字见 `STATUS.md`，历史见 `docs/legacy/`。
+
+> 2026-11-10 对账修正：补 retire 不排空压缩队列、`waitForIdle` 无超时两条已知边界；补续跑热历史窗口随棒递减（20→5）；chainId 签发时机改为「用户消息入队时签发、随 `handoff.book` 事件补标并由 `record()` 落盘」；`code:` 扩到状态机 / 续跑循环 / 交接书四件套。
 
 > 拆自 §1《系统总览与启动链》原 §4.1–§4.3（2026-11-10 按机制拆分；内容不删减，只重写节内编号与跨文档引用）。
 > 一句话边界：本文管「一个 Agent 怎么串行干活、一轮怎么循环、撞顶怎么换班」；上下文怎么组装降级见 §4《ContextPipeline 分层与降级》，看护怎么中断见 §5《后台看护（心跳 + 语义审查）》，帧怎么送出去见 §15《通信协议（WebSocket / 群聊路由）》。
@@ -24,6 +26,7 @@ superseded_by: null
 - **一个状态** — `idle` / `busy` / `paused`，由 Worker 单点维护
 - **`runTurn()` 调用** — 每轮通过 `services/engine/src/core/react/turn.ts` 执行 ReAct 步骤
 - **配置变更联动** — worker 生命周期由 `WorkerRegistry`（`core/worker-registry.ts`，P3-6）单点权威：配置变更经 `retire()` 退役旧 worker（排队 job 显式 settle、在途 turn 排空后才替换，FIFO 串行不变量不破），下次 `getOrCreate` 按新配置懒重建
+- **retire 的两条已知边界** — ① 压缩队列不随 `retire()` 排空：`retire()` 只收口 job 队列与在途 turn，压缩队列的排空入口是 `drainCompression()`（仅关停链调用），故配置热更时两代 worker 的压缩任务可并行（NEXT_STEPS K4）；② `waitForIdle()` 无超时、无 abort——provider 流永久挂起时旧 worker 永不排空、新 worker 不创建，该 agent 全通道静默等待直到重启（设计取舍，登记不做，见 `core/worker-registry.ts` 头注）
 
 **Job 类型**：
 
@@ -69,17 +72,19 @@ superseded_by: null
 
 1. **三分法写作指引（件1）**：撞顶兜底后按【任务目的】【已完成】【未来方向】三节写交接书——任务目的用用户原话锚定（防目标漂移）、已完成每项一句话+指针 id 且把上一棒已完成滚动并入（防重复劳动）、未来方向给下一步具体动作/id（防重新规划）；体积约束写进指引（每项一句话、发现清单超长自行合并）（`core/react/handoff-book.ts` HANDOFF_WRITING_GUIDANCE）
 2. **足迹机械附（件2）**：引擎扫本回合 assistant 消息的 `toolCalls` 生成打卡清单（`name(参数JSON)`，单条 80 字符 / 总长 500 字符截断，无工具调用省略）——事实层由引擎机械生成，模型只写意义层（三分法正文），不靠模型回忆打卡（`core/react/handoff-book.ts` formatFootprintItem / formatHandoffFootprint）
-3. **瘦身写作间（件3）**：交接书正文改**独立小调用**（单步、无工具、no-op emit 不向用户流式转发），材料包四样 = 任务原消息（截 2000；优先 `repository.firstUserMessageBySession` 跨热存储+归档按 createdAt 时间序扫描，不受续跑最近 20 条窗口限制，查不到退回窗口内首条用户消息）+ 上一棒交接书（优先控制面 `handoff.bookText`，窗口扫描仅兜底；截 3000 且保尾切头标注，【未来方向】存活）+ 本棒足迹 + 本棒回顾（截 2000）；产出截 3000；失败/空文本/违规工具调用降级为兜底总结文本装入（`core/react/handoff-book.ts` writeHandoffBookContent）
+3. **瘦身写作间（件3）**：交接书正文改**独立小调用**（单步、无工具、no-op emit 不向用户流式转发），材料包四样 = 任务原消息（截 2000；优先 `repository.firstUserMessageBySession` 跨热存储+归档按 createdAt 时间序扫描，不受续跑热历史窗口（随棒递减，见下）限制，查不到退回窗口内首条用户消息）+ 上一棒交接书（优先控制面 `handoff.bookText`，窗口扫描仅兜底；截 3000 且保尾切头标注，【未来方向】存活）+ 本棒足迹 + 本棒回顾（截 2000）；产出截 3000；失败/空文本/违规工具调用降级为兜底总结文本装入（`core/react/handoff-book.ts` writeHandoffBookContent）
 4. **开工指引（件4）**：续跑 job 由 pipeline `handoffPinned` 置顶注入固定指引 + 交接书原文——「从【未来方向】直接继续执行，不要重复已完成步骤/重新汇报已知进展；需要历史细节用 recall 按指针取回，不要凭印象编造」，固定层注入、不参与降级（`core/agent-worker.ts` HANDOFF_RESUME_GUIDE / contextPipeline input.handoffPinned）
 
 **消息载体与事件**：交接书是 `[交接书]` 前缀 system 消息（内容 = 三分法正文或降级兜底；元信息 = 已用/窗口与百分比、棒次 `shift/maxShifts`、足迹行），随 `onStepAppended` 落历史可回溯（`core/react/handoff-book.ts` makeHandoffBook）；撞顶后 AgentWorker 补发 `handoff.book` 事件（shift/maxShifts/used/window/bookMessageId/bookText；`chainId` 由 ws 层按链代际补标），ws 层续跑循环据此写控制面（`core/agent-worker.ts`、`provider/types.ts` HandoffBookEvent、`plugins/handoff/connection-bridge.ts`）。
+
+**续跑热历史窗口**：每次续跑加载本会话最近历史时按棒次递减——`handoffHistoryLimit(nextShift) = max(5, 20 − (nextShift−1) × 5)`，即第 2/3/4 棒分别 15/10/5 条，之后保持 5 条（跨棒长期上下文由置顶交接书承载，热历史只需补最近衔接）；续跑 job 入队前另有 600ms 默认延迟（`HANDOFF_RESUME_DELAY_MS`，给前端「换班中」可感知窗口，测试可注入 0）（`plugins/handoff/connection-bridge.ts` handoffHistoryLimit、`handoff/types.ts` HANDOFF_RESUME_DELAY_MS）。
 
 **仲裁面（loop 每连接一份 vs record 全局单条目）**：
 
 - 控制面 `handoff-state.json`（DocumentStore 原子写 + schemaVersion 戳；损坏隔离 `.corrupt-<ts>-<随机后缀>` 空态启动，不覆盖坏数据）：同一 agent+session 只有一条活跃 record（稳定 id `ho_<agent>_<session>`，换棒覆盖不堆积）；状态机 pending→scheduled→running→completed/fused/aborted/lost，终态不可再转移，`record()` 重建 pending 是"新链"语义（`handoff/types.ts`、`handoff/state.ts`、`handoff/manager.ts`）
 - **不对称起源**：续跑 loop 是每 WS 连接一个（各自持定时器与 AbortController），manager 是全局单例；`HandoffLoopRegistry` 是两者之间的唯一桥——cancel 统一走 registry 的 **agent+session 维度仲裁入口**（用户消息 / REST DELETE / 断连共用），一次完成"全局 record 取消 + 该维度下所有连接的 loop 打断（清定时器 + abort 在途 job）"，不存在只扫本连接的路径（`handoff/registry.ts`、`api/ws/handler.ts`）
 - **断连专用 cancelConnection（V3 半开重连）**：注销本连接 loop；维度内仍有其他活跃链持有者时只取消本连接资源、不触碰全局 record（旧连接迟到 close 不杀新连接活跃链）；无其他连接/本连接是唯一持有者才落全局 aborted（`handoff/registry.ts` cancelConnection）
-- **chainId 随 record 持久化**：首棒入控制面时由 `beginNewChain` 签发代际，续跑棒继承并落盘（重启后闩锁/对账仍可追溯旧链）；`beginNewChain` **只在打断了在途活跃链时轮换**——无活跃链沿用当前代际（连发两条消息、第一条撞顶产 book 时不误杀）；abort/断连清空本地代际（`handoff/types.ts` chainId、`handoff/resume-loop.ts` beginNewChain/cancel）
+- **chainId 随 record 持久化**：新链在用户消息入队时由 `beginNewChain` 签发（只在打断在途活跃链时轮换——无活跃链沿用当前代际，连发两条消息、第一条撞顶产 book 时不误杀；abort/断连清空本地代际），撞顶后 `handoff.book` 事件由 ws 层补标 `chainId`、再由 `record()` 随 record 落盘；续跑棒继承该代际（重启后闩锁/对账仍可追溯旧链）（`handoff/types.ts` chainId、`handoff/resume-loop.ts` beginNewChain、`plugins/handoff/connection-bridge.ts` onEventWithChain/cancelUserMessage）
 - **闩锁锚点 = record.chainId（P2-1）**：`handleBook` 入口对活跃 record 比对持久化 chainId，只有同链 book 才能覆盖/续跑——双 tab 竞态下 B 的 book 不顶替 A 的 record；aborted/lost 后旧链迟到 book 仅在代际匹配当前链时放行；`startResume` 入队前再与最新 record.chainId 复核，不一致不调度（`handoff/resume-loop.ts` handleBook/startResume）
 - **onJobDone 代际复核 + 防御**：job 快照与控制面条目双重代际比对，控制面不存在/状态非 running/本 job 已产 book（booked，链由下一环接管）时跳过收尾；状态转移异常 try/catch 记档不浮空；`resume_history_failed` 等失败收尾同样走 registry 仲裁面（`handoff/resume-loop.ts` onJobDone、`api/ws/handler.ts`）
 - **启动对账**：活跃条目（pending/scheduled/running）一律标 lost + `abortReason=engine_restart`，重启后不再自动续跑（同 subagent lost 语义，现场已毁交人工决策）（`handoff/state.ts` markActiveAsLost）

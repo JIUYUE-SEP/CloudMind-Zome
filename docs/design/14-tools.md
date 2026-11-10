@@ -4,7 +4,7 @@ title: "工具系统（内置工具 / 审批 / 执行上限 / MCP / 傀儡型号
 status: 现行
 since: 2.0.0
 verified: 2026-11-10
-code: ["services/engine/src/tools/builtin/index.ts", "services/engine/src/tools/mcp/wrapper.ts", "services/engine/src/subagent/puppet-models.ts"]
+code: ["services/engine/src/tools/builtin/index.ts", "services/engine/src/tools/mcp/wrapper.ts", "services/engine/src/subagent/puppet-models.ts", "services/engine/src/tools/mcp/client-manager.ts"]
 supersedes: []
 superseded_by: null
 ---
@@ -12,6 +12,7 @@ superseded_by: null
 # 工具系统（内置工具 / 审批 / 执行上限 / MCP / 傀儡型号）
 
 > 本文是 §14 设计合同；总览与不变量见 [DESIGN.md](../../DESIGN.md)，当前数字见 `STATUS.md`，历史见 `docs/legacy/`。
+> 2026-11-10 对账修正：§7 补 MCP 启动期退避重试、MCP 绕过 agent 白名单特例与 task/list 已知限制；§1 `bash` 审批列补"可本会话免问"、五件清单改指 §2 唯一维护点；§2 标注 timeoutMs 声明唯一维护点；`code:` 归属补 `client-manager.ts`。
 
 > 拆自 §1《系统总览与启动链》原 §4.6（工具系统，2026-11-10 按机制拆分；内容不删减，只重写节内编号与跨文档引用）。
 > 一句话边界：本文管「有哪些工具、谁能用、要不要批、能跑多久」；动态工具的目录化与 blurb 见 §7《动态工具按需目录》、§8《动态工具 blurb LLM 策展》、§9《blurb 管理面 v3》，审批帧怎么走 WS 见 §15《通信协议（WebSocket / 群聊路由）》，写路径的安全判定见 §17《错误处理、安全模型与已知限制》。
@@ -26,7 +27,7 @@ superseded_by: null
 | `write_file` | `builtin/write.ts` | 是（不可免问） | 写入工作区 `files/` 子目录 |
 | `edit_file` | `builtin/edit_file.ts` | 是（不可免问） | oldString/newString 唯一匹配替换 |
 | `list_files` | `builtin/list_files.ts` | 否 | 列目录（`recursive` 参数未实现） |
-| `bash` | `builtin/bash.ts` | 是 | 白名单命令，禁 shell 元字符与脚本执行 |
+| `bash` | `builtin/bash.ts` | 是（可本会话免问） | 白名单命令，禁 shell 元字符与脚本执行 |
 | `run_command` | `builtin/run_command.ts` | 是（不可免问） | **无沙箱**任意 shell，timeout 上限 600s |
 | `dispatch_subagent` | `builtin/dispatch_subagent.ts` | 是（不可免问） | 借用其他 Agent（delegate）或派一次性傀儡分身（puppet）执行子任务（前台/后台；后台任务持久化、lost 语义、输出双轨、可 resume）；kind=puppet 可选 `puppetModel` 型号——persona 片段注入傀儡基础设定、推荐工具白名单按交集窄化（型号不存在/交集为空返回明确错误） |
 | `dispatch_subagent_batch` | `builtin/dispatch_subagent_batch.ts` | 是（不可免问） | swarm 批量派发：模板 × ≤16 items 全傀儡（无审批桥接，写类 fail-closed）；burst 坡道 + 429 限流自适应续跑；结果 XML 原位聚合 |
@@ -40,11 +41,11 @@ superseded_by: null
 
 ## 2. 工具执行上限声明（`Tool.timeoutMs`，P3）
 
-可选字段，工具自报单次执行的最长阻塞时长，只影响看护判定、不产生实际中断（真正的超时由工具自己实现）。看门狗在工具执行期间按 `max(停滞阈值, timeoutMs + 60s 宽限)` 放宽——不声明的话，`run_command` 跑满 600s（它自己的合法上限）会被当成卡死杀掉。已声明：`bash` 30s、`run_command` 600s、`web_search` 10s、`dispatch_subagent` / `_batch` 前台上限 300s、MCP 包装按 server 的 `callTimeoutMs`（或协议缺省）。`generate_image` 已声明 120s（`IMAGE_GENERATE_TIMEOUT_MS`，provider 层 timeout 与 maxRetries=0 共用；2026-11-05 审计 P1-6）。
+可选字段，工具自报单次执行的最长阻塞时长，只影响看护判定、不产生实际中断（真正的超时由工具自己实现）。看门狗在工具执行期间按 `max(停滞阈值, timeoutMs + 60s 宽限)` 放宽——不声明的话，`run_command` 跑满 600s（它自己的合法上限）会被当成卡死杀掉。已声明：`bash` 30s、`run_command` 600s、`web_search` 10s、`dispatch_subagent` / `_batch` 前台上限 300s、MCP 包装按 server 的 `callTimeoutMs`（或协议缺省）。`generate_image` 已声明 120s（`IMAGE_GENERATE_TIMEOUT_MS`，provider 层 timeout 与 maxRetries=0 共用；2026-11-05 审计 P1-6）。本文是该声明清单的**唯一维护点**；看护消费口径（阈值放宽公式）见 §5《后台看护（心跳 + 语义审查）》§4.4。
 
 ## 3. 工具审批
 
-标记 `requiresApproval` 的工具（write_file / edit_file / bash / run_command / dispatch_subagent / dispatch_subagent_batch / web_search / generate_image）执行前需人工审批——交互式 WS 会话中前端弹出 inline 确认（`tool.approval_request` → `tool.approval`，60s 超时视为拒绝，可选"本会话不再询问"）；其中 `run_command` / `write_file` / `edit_file` / `dispatch_subagent` / `dispatch_subagent_batch` 不参与免问（`NO_REMEMBER_TOOLS`，`packages/shared/src/constants.ts`）——裸 shell、写操作与跨 agent 派发"remember 一次 = 放行一切"，一律每次批；`web_search` 不在不可免问名单，可「本会话免问」；无审批通道的调用方（定时任务、蓝图、subagent）一律拒绝。`send_private_message` 是社交动作：免审批、需白名单显式授权、每次写信写 warn 级审计（谁给谁写了什么，内容摘要截 200）。
+标记 `requiresApproval` 的工具（write_file / edit_file / bash / run_command / dispatch_subagent / dispatch_subagent_batch / web_search / generate_image）执行前需人工审批——交互式 WS 会话中前端弹出 inline 确认（`tool.approval_request` → `tool.approval`，60s 超时视为拒绝，可选"本会话不再询问"）；其中不可「本会话免问」的工具清单见 §2《REST / WebSocket 接口合同》的「不可『本会话免问』的工具」唯一维护点（本文不复制）——裸 shell、写操作与跨 agent 派发在其中，remember 一次 = 放行一切，一律每次批；不在该清单的审批工具（如 `bash`、`web_search`、`generate_image`）可「本会话免问」；无审批通道的调用方（定时任务、蓝图、subagent）一律拒绝。`send_private_message` 是社交动作：免审批、需白名单显式授权、每次写信写 warn 级审计（谁给谁写了什么，内容摘要截 200）。
 
 ## 4. 全部信任开关（`AgentConfig.trustAllTools`）
 
@@ -60,7 +61,7 @@ agent 级开关，缺省 `false`（安全默认）。开启后该 agent 的需�
 
 ## 7. MCP 工具（`tools/mcp/`）
 
-`DATA_DIR/mcp-servers.json` 配置 stdio server，engine 启动连接（单 server 失败降级不阻塞整体）；每个 MCP tool 包装为 `mcp__<server>__<tool>` 命名工具（白名单字符 + 下划线折叠，64 字符封顶 FNV-1a 哈希后缀；同名冲突跳过记 warn），与内置工具同管线注入。审批 fail-closed：仅 `readOnlyHint===true` 免审批；`toolOverrides` 按限定名覆盖（显式免审批 / 强制审批 / `allowRemember` 放行——`mcp__` 前缀默认禁「本会话免问」）。调用失败自愈封顶一次（ping 探活分流 + single-flight 重连后重试，at-least-once 取舍）；server 断线工具保注册（调用时重连）。Windows 经 shim 启动并清理进程树。
+`DATA_DIR/mcp-servers.json` 配置 stdio server，engine 启动连接（单 server 失败降级不阻塞整体）；启动期连接失败的 server 进入低频退避重试（30s 起、×2 封顶 5min，连上即停，告警按窗口折叠，engine 关停即清），工具注册在恢复前保留。每个 MCP tool 包装为 `mcp__<server>__<tool>` 命名工具（白名单字符 + 下划线折叠，64 字符封顶 FNV-1a 哈希后缀；同名冲突跳过记 warn），与内置工具同管线注入。**白名单特例**：仅内置/外部工具受 `agentConfig.tools` 白名单约束；已配置 MCP server 的 `mcp__` 工具对全部 agent 注入（配置即全局可用）。审批 fail-closed：仅 `readOnlyHint===true` 免审批；`toolOverrides` 按限定名覆盖（显式免审批 / 强制审批 / `allowRemember` 放行——`mcp__` 前缀默认禁「本会话免问」）。调用失败自愈封顶一次（ping 探活分流 + single-flight 重连后重试，at-least-once 取舍）；server 断线工具保注册（调用时重连）。Windows 经 shim 启动并清理进程树。**已知限制**：task 化（`execution.taskSupport=required`）MCP 工具暂不注册；`tools/list` 分页 100 页 / 单 server 1000 条封顶截断；迟到连上的 MCP server 的工具对已创建的 worker 不可见，需等 worker 重建（见 §7 决策 6）。
 
 ## 8. 相邻设计合同
 

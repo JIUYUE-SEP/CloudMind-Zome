@@ -12,6 +12,7 @@ superseded_by: null
 # CloudMind-Zome 系统总览与启动链
 
 > 本文是 §1 设计合同；总览与不变量见 [DESIGN.md](../../DESIGN.md)，当前数字见 `STATUS.md`，历史见 `docs/legacy/`。
+> 2026-11-10 对账修正：已知限制分页口径（sessions 用 before 游标）、功能表补后台看护/换班移交/外部插件、关停双超时、bootstrap 行数与 plugins 目录口径、层间边界代理特例、新增两条已知限制（话题单桶 / Provider 退役范围）、Engine 首现写法。
 
 > 版本：2.8 | 日期：2026-11-10 | 分支：main
 > 本文是设计的**总览与入口**：项目定位、技术栈、后端分层、启动链、机制索引、能力边界，描述代码的**当前状态**。机制细则按机制拆到 §4–§17，每份是那份机制的单一事实源——本文不复述，只索引。
@@ -25,7 +26,7 @@ superseded_by: null
 
 ## 1. 项目定位
 
-CloudMind-Zome 是一个**单用户本地 Web 应用**（engine + Nuxt 前端），核心定位是"数字生命 / 人形栖息地"（多 Agent 协作是能力，不是产品定位）。
+CloudMind-Zome 是一个**单用户本地 Web 应用**（Engine（引擎） + Nuxt 前端），核心定位是"数字生命 / 人形栖息地"（多 Agent 协作是能力，不是产品定位）。
 
 - **单用户**：无登录/注册流程，所有数据本地存储
 - **本地优先**：运行时数据默认落在 `~/.cloudmind-zome`（sidecar 若运行会解析统一数据目录并在其启动 engine 时注入；旧默认目录数据由 sidecar 启动时一次性迁移）。均可用 `CLOUDMIND_DATA_DIR` 覆盖（详见 §16《配置系统与数据目录（config.json / Provider 装配 / DATA_DIR）》§3）
@@ -47,11 +48,14 @@ CloudMind-Zome 是一个**单用户本地 Web 应用**（engine + Nuxt 前端）
 | 蓝图工作流 | start/llm/tool/end 节点，线性链执行 | `services/engine/src/blueprint/` |
 | Plan | 计划创建/执行/暂停/重试（REST，plans.jsonl 持久化，重启 running 回退 pending 续跑） | `services/engine/src/plan/` + `api/routes/plans.ts` |
 | Subagent | `dispatch_subagent`（delegate 借用人形 / puppet 傀儡分身）+ `dispatch_subagent_batch`（swarm 批量傀儡）；后台任务持久化、重启标 lost、输出双轨、终态可 resume、完成通知注入 owner | `services/engine/src/subagent/` |
+| 换班移交（§12） | 上下文水位撞顶写交接书并自动续跑：棒数保险丝、打断、链代际闩锁 | `services/engine/src/handoff/`、`services/engine/src/plugins/handoff/` |
 | Skill 系统 | 已工具化：L1 注技能目录（发现），正文经 `skill` 工具按名取回；活跃保护（压缩摘要记 usedSkills，组装自动重取）、hot reload、调用记录；SKILL.md 双格式：YAML frontmatter（生态对齐，优先）与行前缀（`Name:` 等，兼容回退） | `services/engine/src/skills/` + `tools/builtin/skill.ts` |
 | MCP 接入 | stdio MCP server（mcp-servers.json），工具 `mcp__` 命名注入同管线；审批 fail-closed + toolOverrides 覆盖；调用失败自愈封顶一次（single-flight 重连）、断线保注册 | `services/engine/src/tools/mcp/` |
+| 外部插件（器官） | 用户自装纯 JS 插件：清单驱动加载（`plugins.json` / per-agent `plugins.yml`）、`ext__` 工具注册、全局/per-agent 启用与 config 管理面（变更**重启 engine 生效**，无热重载） | `services/engine/src/plugins/external/`、`services/engine/src/api/routes/plugins.ts` |
 | 向量记忆 | 消息 embed 后经 sidecar HNSW 索引，检索注入上下文 | `services/engine/src/memory/indexer.ts` + `sidecar/client.ts` |
 | 用户档案 / 心智侧写 | 昵称/简介/代表色，**纯前端 localStorage**，不经 engine | `apps/web/stores/user-profile.ts`、`stores/self-image.ts` |
 | 日志 | pino 统一出口（stdout + 内存环形缓冲多流，`ZOME_LOG_LEVEL` 控级别）+ REST 查询 + 前端 LogPanel | `services/engine/src/plugins/log/` + `routes/logs.ts` |
+| 后台看护（§5） | turn 级卡死检测与中断：L0 流空闲超时 / L1 step 心跳 / L2 语义审查 | `services/engine/src/plugins/watchdog/` |
 
 ### 1.2 明确未实现的功能
 
@@ -86,8 +90,8 @@ CloudMind-Zome 是一个**单用户本地 Web 应用**（engine + Nuxt 前端）
 
 ```
 ├── services/engine/        # Node.js 引擎核心
-│   ├── src/bootstrap.ts   # 薄组合根（P9 收官 + 第二阶段，约 186 行）：23 插件挂载 → assertServices → engine/ready → http.listen → sidecar 自启唤醒（可选默认关）→ 关停钩（含 sidecar 两段式终止）
-│   ├── src/plugins/       # Cordis 内部插件，23 个（P0–P9 全部进场：log/config/llm/tools/skills/memory/mind/pipeline/compute/agents/conductor/blueprint/handoff/scheduler/plans/intermind/subagents/perception/invariants/sidecar/http/external/watchdog；目录 24 项，其中 approval-audit 为被 import 的模块、非挂载插件）
+│   ├── src/bootstrap.ts   # 薄组合根（P9 收官 + 第二阶段）：23 插件挂载 → assertServices → engine/ready → http.listen → sidecar 自启唤醒（可选默认关）→ 关停钩（含 sidecar 两段式终止）
+│   ├── src/plugins/       # Cordis 内部插件，23 个（P0–P9 全部进场：log/config/llm/tools/skills/memory/mind/pipeline/compute/agents/conductor/blueprint/handoff/scheduler/plans/intermind/subagents/perception/invariants/sidecar/http/external/watchdog；`plugins/` 下 24 个子目录，其中 approval-audit 为被 import 的模块、非挂载插件；另有 _template.ts/README.md/require-services.ts 模块文件）
 │   ├── src/api/           # Fastify REST + WebSocket + Swagger(/docs)
 │   ├── src/core/          # AgentWorker、ReAct 循环（react/）、pipeline-factory
 │   ├── src/compute/       # 上下文窗口（W）解析与 LLM usage 聚合
@@ -116,7 +120,7 @@ CloudMind-Zome 是一个**单用户本地 Web 应用**（engine + Nuxt 前端）
 
 ### 3.2 层间边界
 
-**前端（`apps/web/`）→ 引擎（`services/engine/`）**：通过 REST / WebSocket 直连（无代理，engine 绑定 `127.0.0.1:8848`）
+**前端（`apps/web/`）→ 引擎（`services/engine/`）**：主 API（REST / WebSocket）直连（无网关层，engine 绑定 `127.0.0.1:8848`）；生图取图与 dev token 两个特例经 Nuxt/nitro 服务端路由（见 §2）
 **引擎（`services/engine/`）→ Rust sidecar（`crates/zome-sidecar/`）**：通过 gRPC（默认 `127.0.0.1:50051`）调用；sidecar **可选**，不可用时向量记忆静默降级，其余功能不受影响。启动路径两条：手动 `cargo run`（engine 纳用不重复拉起），或自启唤醒（`settings.sidecarAutoStart` 默认关——engine listen 后 fire-and-forget 拉起，五档二进制发现序，全灭 warn 降级不炸启动；engine 关停两段式终止子进程；其 supervisor 收编拓扑既有——sidecar 启动见 engine.pid 纳管不重复 spawn）
 
 ---
@@ -133,7 +137,7 @@ CloudMind-Zome 是一个**单用户本地 Web 应用**（engine + Nuxt 前端）
 | 4 | `engine/ready`（serial 派发一次） | 监听按注册序执行：memory 启动对账先落定，`scheduler.start()` 后起轮询——原「启动对账 → scheduler.start() → createServer」先后序的事件化表达 |
 | 5 | `http.listen()` | createServer → token 就绪 → EADDRINUSE exit 2 → banner，全部收在 http 插件 `listen()` 面内；`engine.pid` 在 listen 成功后写（sidecar 收编/击杀用） |
 | 6 | sidecar 自启唤醒（fire-and-forget） | `void startSidecarIfEnabled({...}).catch(warn)`；锚点在 listen 之后（sidecar 不服务启动路径，listen 优先）；开关缺省 `false` 时函数内直返零副作用；二进制全灭 warn 降级不炸启动（细节见 §10《sidecar 自启唤醒》） |
-| 7 | 注册关停钩 | `registerShutdownHandlers`，超时 10s 兜底，分 stop / drain / close 三段（见下） |
+| 7 | 注册关停钩 | `registerShutdownHandlers`，drain 超时 10s、close 超时 5s 双兜底（stop 段不设超时、全程 try/catch 不阻断），分 stop / drain / close 三段（见下） |
 
 **挂载序上的三个 config 回调（过渡形态）**：`memory.onTopicArchived`、`skills.getAgentConfig`、`agents.getSubagentServices` / `agents.getSidecar`——闭包延迟求值，首个 worker 创建时才取，届时下游插件（intermind / subagents / sidecar）已上架；http 侧对 watchdog 用 config 回调（`onProvide` / `getWatchdog`）而非 `inject`，否则摘掉 watchdog 会让 http 永远 PENDING。
 
@@ -179,6 +183,7 @@ Windows 上 `taskkill /F` 强杀不触发本 handler——那条路径的重启�
 | §15 | 通信协议（WebSocket / 群聊路由） | WS 两条路径与帧契约、握手校验、群聊 @mention 路由 | [15-communication.md](15-communication.md) |
 | §16 | 配置系统与数据目录（config.json / Provider 装配 / DATA_DIR） | 配置骨架与加密、Provider 协议族与热更、DATA_DIR 目录树 | [16-config-and-data.md](16-config-and-data.md) |
 | §17 | 错误处理、安全模型与已知限制 | 韧性层与 SmartStop 现状、安全模型与脱敏红线、已知限制索引 | [17-errors-and-security.md](17-errors-and-security.md) |
+| —（§3 §5.7） | 外部插件（器官） | 用户自装纯 JS 插件的加载/清单/管理面与开发约定（无独立 § 合同，详见 §3 §5.7） | [03-engineering.md](03-engineering.md) §5.7 |
 
 ---
 
@@ -186,10 +191,12 @@ Windows 上 `taskkill /F` 强杀不触发本 handler——那条路径的重启�
 
 | 限制 | 现状 | 影响 |
 |------|------|------|
-| 消息历史读取 | 已分页：chat 历史跨存储 before 游标；sessions/actions/memory 走 limit+offset（缺省 100、上限 500，非法值回落缺省，见 §2《REST / WebSocket 接口合同》） | 超长会话需多次请求，不一次性全量加载 |
+| 消息历史读取 | 已分页：chat 与 sessions 历史走 before 游标（跨存储 / 跨成员合并）；actions / memory 走 limit+offset（缺省 100、上限 500，非法值回落缺省，见 §2《REST / WebSocket 接口合同》） | 超长会话需多次请求，不一次性全量加载 |
 | sidecar 可选 | 不可用时向量记忆静默降级 | 无语义检索但对话正常 |
 | HNSW 索引 | 全量驻留内存 + 增量持久化（P0-5 增量插入/启动 compaction；M14 归档 tombstone 删除；M47 运行期 compaction；P1-5 驻留估算监控） | 无驻留上限，根治触发条件见 §13《记忆存储与向量索引》§5 |
 | run_command 无沙箱 | 依赖人工审批兜底（不可免问，每次必批） | 审批误放行即任意执行 |
+| 话题跟踪 | per-agent 单桶（不分会话）：跨场景消息可进同一话题段，L5 摘要可能串味（见 NEXT_STEPS K2 / §4 §9.4） | 话题边界按 agent 而非会话判定 |
+| Provider 热更/删除 | 只退役主算力链与 fallback 链 worker；`embedderProviderId` / `imageProviderId` 引用不退役（配置变更下次 worker 重建生效；删除后嵌入静默降 Mock、生图报未配置） | 嵌入/生图 provider 改配不即时生效 |
 
 > 本表是跨机制的能力边界，唯一维护点在本文；§17《错误处理、安全模型与已知限制》只补记与错误处理/安全直接相关的机制细节，不重复此表。
 

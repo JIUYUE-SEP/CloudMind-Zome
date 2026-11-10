@@ -12,6 +12,7 @@ superseded_by: null
 # 后台看护（Watchdog）：turn 级卡死检测与中断 实施前报告
 
 > 本文是 §5 设计合同；原则与不变量见 `DESIGN.md`，当前数字见 `STATUS.md`，历史版本见 `docs/legacy/`。
+> 2026-11-10 对账修正：§4.1「遗留」按 P1-6 实况收窄（image-gen 已修）；§1.3 接线证据删行号与"39 处"改符号引用；§4.4 工具 `timeoutMs` 清单改为指 §14 唯一维护点；§4.4-六 补 K3 心跳不随 delta 刷新的已知限制；§4.5 二次确认日志级别改 info；删实施记录里的实测例数。
 
 > 日期：2026-11-01 | 状态：**P1–P4 全部实施完成**（见 §4.1–§4.5）
 > **只想改参数**：看 [`../看门狗调参.md`](../status/看门狗调参.md)（参数总表、按症状查、生效确认）；本文讲的是为什么这么设计。
@@ -61,13 +62,13 @@ async waitForIdle(): Promise<void> {
 
 **缺口 B：超时语义是总时长，且 responses/anthropic 未配置时根本没有超时**
 
-> 更正记录（2026-11-01 复核）：本报告初稿称「requestTimeout 未透传适配器」，**该结论有误**——初稿侦察时 grep 输出被截断，漏看了适配器侧。实际上 `requestTimeout` 是完整接线的：`plugins/llm/index.ts:78,119` → `protocols/index.ts:41,47,51,56,216` → 三个适配器 → `shared.ts:172`（全仓 39 处引用）。以下为复核后的准确结论。
+> 更正记录（2026-11-01 复核）：本报告初稿称「requestTimeout 未透传适配器」，**该结论有误**——初稿侦察时 grep 输出被截断，漏看了适配器侧。实际上 `requestTimeout` 是完整接线的：`plugins/llm/index.ts` 创建 provider → `protocols/index.ts` 按 apiMode 选适配器 → 三个适配器 → `provider/protocols/shared.ts` 的 `createIdleTimeout`/`postJsonStream` 消费。以下为复核后的准确结论（以上为 2026-11-01 P1 修复前的接线证据）。
 
 真正的问题有两处：
 
 1. **语义是总时长，对流式不友好。** 三条链路都按「整个请求的总耗时」计：
    - chat：`openai-compatible-chat.ts:36` 透传 OpenAI SDK 的 `timeout`；
-   - responses / anthropic：`shared.ts:173` 的 `AbortSignal.timeout(...)`。
+   - responses / anthropic：`provider/protocols/shared.ts` 旧实现的 `AbortSignal.timeout(...)`（2026-11-01 P1 后已改为 `createIdleTimeout` 的空闲语义，见 §4.1）。
    
    流式场景下，长回答（长篇代码、长文）或 reasoning 模型的长思考阶段会整体超时被砍，而不是「卡住才砍」。
 
@@ -237,7 +238,7 @@ L3 语义审查（P4 已实施，缺省关闭；现称 L2）
 |---|---|
 | `provider/protocols/shared.ts` | 新增 `DEFAULT_STREAM_IDLE_TIMEOUT_MS`（180s）、`StreamIdleTimeoutError`、`resolveIdleTimeoutMs()`、`createIdleTimeout()`；`postJsonStream` 由 `AbortSignal.timeout` 改为 `AbortController` + 可重置计时器；`readSseData` 接收看护句柄，每次 `reader.read()` 后重置、抛错时映射为 `StreamIdleTimeoutError` |
 | `provider/protocols/openai-compatible-chat.ts` | SDK `timeout` 固定为 `SDK_HARD_TIMEOUT_MS`（30 分钟硬兜底）；`chat()` 内建看护，`create(params, { signal })` + 每 chunk 重置；超时强制不可重试 |
-| `tests/provider/protocols.test.ts` | 新增「流空闲超时」describe（3 例）：长回答不被总时长砍断 / 超时错误名与不可重试 / `resolveIdleTimeoutMs` 取值矩阵；既有「requestTimeout 超时中断」断言由可重试改为不可重试 |
+| `tests/provider/protocols.test.ts` | 新增「流空闲超时」describe：长回答不被总时长砍断 / 超时错误名与不可重试 / `resolveIdleTimeoutMs` 取值矩阵；既有「requestTimeout 超时中断」断言由可重试改为不可重试 |
 | `tests/provider/resilient.test.ts` | SDK timeout 断言改为 `SDK_HARD_TIMEOUT_MS`（原断言 requestTimeout 值，语义已变） |
 
 **关键取舍**
@@ -247,9 +248,9 @@ L3 语义审查（P4 已实施，缺省关闭；现称 L2）
 3. **阈值取 180s 而非 90s**：reasoning 模型首 token 前静默期可能很长，90s 有误杀风险。
 4. **chat 保留 SDK 总时长**：仅作 30 分钟硬兜底，防「数据一直来但永不结束」的畸形流；常规挂死由空闲超时先接管。
 
-**验证**：`typecheck` 通过；`provider` 套件 84 例全绿（含新增 3 例）；`lint` 通过；engine 全量 1752 例中 1748 通过，4 例失败均在 `tests/sidecar/autostart.test.ts`——经 stash 对照确认为**既有失败**（原始代码同样 4 例失败），与本单无关。
+**验证**：`typecheck` 通过；`provider` 套件全绿（含新增流空闲超时用例）；`lint` 通过；engine 全量已跑，除 `tests/sidecar/autostart.test.ts` 的既有失败外全绿——经 stash 对照确认原始代码同样失败，与本单无关。测试规模见 `STATUS.md`。
 
-**遗留**：`embedder.ts` 与 `image-gen.ts` 的 OpenAI 客户端未接超时看护，不在 P1 范围。**2026-11-05 复核**：`image-gen.ts` 的「非流式短请求、风险低」判断不成立——生成请求未传 `timeout` / `signal`，SDK 缺省 10 分钟叠加内置重试最坏约 30 分钟无兜底（见 §4.4-六、审计 P1-6）；`embedder.ts` 同样只传 `apiKey` / `baseURL`（`provider/embedder.ts:22`），本次未进一步评估其最坏时长。
+**遗留（2026-11-10 对账）**：`image-gen.ts` 已由 P1-6 修复——工具侧同步声明 `timeoutMs`，`provider/image-gen.ts` 给 `images.generate` 传 `timeout: IMAGE_GENERATE_TIMEOUT_MS`（120s）与 `maxRetries: 0`，最坏从 SDK 缺省的约 30 分钟压到 2 分钟；`signal` 仍未接（`ToolContext` 无取消信号）。`embedder.ts` 的 OpenAI 客户端仍未接超时看护（`provider/embedder.ts` 只传 `apiKey` / `baseURL`），但调用侧有 5s 上限：`memory/indexer.ts` 的 `withTimeout`/`EMBED_TIMEOUT_MS`（超时静默降级，见 §17 §1.1）。
 
 ### 4.2 P2 实施记录（2026-11-01 完成）
 
@@ -283,8 +284,8 @@ L3 语义审查（P4 已实施，缺省关闭；现称 L2）
 
 **验证**
 
-- engine：`provider` 86 例、`core` 280 例全绿（新增 4 例：外部取消立即中断、已 abort 不发请求、中断终帧 reason、无 reason 归 user）
-- web：typecheck 通过，303 例全绿
+- engine：`provider` 与 `core` 套件全绿（新增用例覆盖：外部取消立即中断、已 abort 不发请求、中断终帧 reason、无 reason 归 user）
+- web：typecheck 通过、单测全绿（规模见 `STATUS.md`）
 - 全量：见 §4.3 汇总
 
 **遗留**（两条均已在 §4.3 收尾）
@@ -328,7 +329,7 @@ job.signal  ✅ AgentWorker.processQueue 调 runTurn 时经 turnInput.signal 传
 
 **作用域决策**：取消按**连接**而非 agent。同一 agent 可能开多个标签页，A 页停止不该波及 B 页。排队 job 一并取消——只掐最新那条会误伤（排队的被跳过，真正在跑的反倒继续烧 token）。
 
-**验证**：engine `api/ws.test.ts` 13 例全绿（新增 2 例：中断终帧 `reason="user"` 且不刷错误、空转 cancel 无副作用）；web `MessageInput` 6 例全绿（停止态可点、回车不误发、合成态不发）。
+**验证**：engine `api/ws.test.ts` 全绿（新增用例覆盖：中断终帧 `reason="user"` 且不刷错误、空转 cancel 无副作用）；web `MessageInput` 全绿（覆盖停止态可点、回车不误发、合成态不发）。
 
 ### 4.4 P3 实施记录（2026-11-01 完成）：心跳扫描 + 可观测面
 
@@ -356,7 +357,7 @@ job.signal  ✅ AgentWorker.processQueue 调 runTurn 时经 turnInput.signal 传
 
 **按 callId 记账而非单槽位**：一批工具调用是 `Promise.all` 并发跑的，单槽位会被后启动的覆盖——「一个 600s 的 run_command 在跑」这个事实会被同批一个 30s 的 bash 抹掉，然后按 30s 判死。取最大值而非最新值，保守方向才对。
 
-**未声明 `timeoutMs` 的工具不享受放宽**：它没承诺过执行时长，看护没有依据放宽。已声明的有 `bash`（30s）、`run_command`（600s）、`web_search`（10s）、`dispatch_subagent` / `_batch`（前台 300s）、`generate_image`（120s，2026-11-05 P1-6 补：工具 `timeoutMs` 与 provider 层 `timeout` 共用 `IMAGE_GENERATE_TIMEOUT_MS`，`maxRetries` 归零）、MCP 包装（按 server 配置的 `callTimeoutMs`，缺省 60s）。其余 9 个内置工具是本地快操作，无需时限。
+**未声明 `timeoutMs` 的工具不享受放宽**：它没承诺过执行时长，看护没有依据放宽。工具侧声明清单（唯一维护点）见 §14《工具系统（内置工具 / 审批 / 执行上限 / MCP / 傀儡型号）》§2；本文只维护看护侧的放宽口径：`max(stallThresholdMs, activeTool.timeoutMs + TOOL_GRACE_MS)`。
 
 #### 三、中断入口：与用户取消共用一条 signal
 
@@ -380,13 +381,14 @@ job.signal  ✅ AgentWorker.processQueue 调 runTurn 时经 turnInput.signal 传
 
 #### 五、验证
 
-- `tests/core/agent-worker.test.ts`「看护心跳」5 例：空闲无心跳、运行中有心跳且中断后清空（终帧 `reason="watchdog"`）、工具期间登记自报上限、未声明也登记、并发取最长上限
-- `tests/plugins/watchdog.test.ts` 8 例：超阈值中断、阈值内不动手、工具放宽生效、工具上限已过照常中断、`enabled=false` 不扫描、无在途 turn 不参与、快照字段与生效阈值、非法配置回缺省
-- `tests/api/system-info.test.ts` +2 例：未装配时 `enabled=false`（非 404）、装配时透传快照
+- `tests/core/agent-worker.test.ts`「看护心跳」用例：空闲无心跳、运行中有心跳且中断后清空（终帧 `reason="watchdog"`）、工具期间登记自报上限、未声明也登记、并发取最长上限
+- `tests/plugins/watchdog.test.ts` 用例：超阈值中断、阈值内不动手、工具放宽生效、工具上限已过照常中断、`enabled=false` 不扫描、无在途 turn 不参与、快照字段与生效阈值、非法配置回缺省
+- `tests/api/system-info.test.ts` 追加用例：未装配时 `enabled=false`（非 404）、装配时透传快照
 
 #### 六、边界与已知限制
 
-- **abort 打不断正在执行的工具**：`ToolContext` 没有 signal，工具无法感知取消。看护中断后，长跑工具仍会跑到自己返回为止，`turn.end` 要等到那时。真正的兜底是工具自己的 `timeoutMs`——**有长跑可能的 6 个工具都已声明**：`bash`、`run_command`、`web_search`、`dispatch_subagent`、`dispatch_subagent_batch`、`generate_image`（120s；2026-11-05 P1-6 补齐：工具声明 `timeoutMs`，`provider/image-gen.ts` 同时给 `images.generate` 传 `timeout` 与 `maxRetries: 0`，两者共用 `IMAGE_GENERATE_TIMEOUT_MS`，最坏从 SDK 缺省的约 30 分钟压到 2 分钟）；MCP 包装按 server 的 `callTimeoutMs` 代报（缺省 60s）。其余 9 个内置工具是本地快操作，无需时限。看护的作用仍是「不再无限等」而非「立即掐断」；原始缺口记录见 `docs/legacy/reviews/2026-11-05-logic-conflict-audit.md` P1-6。
+- **abort 打不断正在执行的工具**：`ToolContext` 没有 signal，工具无法感知取消。看护中断后，长跑工具仍会跑到自己返回为止，`turn.end` 要等到那时。真正的兜底是工具自己的 `timeoutMs`（声明清单见 §14《工具系统（内置工具 / 审批 / 执行上限 / MCP / 傀儡型号）》§2；`generate_image` 的 120s 与 provider 层 `timeout` 共用 `IMAGE_GENERATE_TIMEOUT_MS`、`maxRetries: 0`，2026-11-05 P1-6 补齐）——看护的作用仍是「不再无限等」而非「立即掐断」；原始缺口记录见 `docs/legacy/reviews/2026-11-05-logic-conflict-audit.md` P1-6。
+- **心跳不随流式 delta 刷新（K3）**：`lastActivityAt` 只在 step 边界与工具起止刷新，流式 token 不刷新——单步连续生成超过 `stallThresholdMs`（缺省 600s）的极长回答会被 L1 判停滞并中断（L0 空闲超时不会触发，因为数据一直在来）；`semanticReview.afterMs`（缺省 300s）起语义审查也可能介入。根治=把 delta 纳入心跳节流（`NEXT_STEPS.md` K3）。
 - 阈值是全局的，不按 agent 分别配置。
 
 ### 4.5 P4 实施记录（2026-11-01 完成）：语义审查
@@ -420,7 +422,7 @@ job.signal  ✅ AgentWorker.processQueue 调 runTurn 时经 turnInput.signal 传
 
 这是最容易漏的一步。`judgeTurnProgress` 是一次真实模型调用，可能要 30 秒。这期间被审的回合完全可能又完成了几步——此时按审查结论中断，等于**杀掉一个刚刚恢复的回合**。
 
-实现上：审查前记下 `baselineActivity = heartbeat.lastActivityAt`，结论回来后重新取心跳，若 `lastActivityAt` 前进了就放行（warn 记一笔「判 STUCK 但已有新进展」）。
+实现上：审查前记下 `baselineActivity = heartbeat.lastActivityAt`，结论回来后重新取心跳，若 `lastActivityAt` 前进了就放行（info 记一笔「判 STUCK 但已有新进展」）。
 
 #### 四、兜底方向：判不出来就放行
 
@@ -443,9 +445,9 @@ job.signal  ✅ AgentWorker.processQueue 调 runTurn 时经 turnInput.signal 传
 
 #### 六、验证
 
-- `tests/plugins/watchdog-judge.test.ts` 11 例：PROGRESSING / STUCK / 带解释的 STUCK / 两词并存取首个 / 无法解析放行 / 空输出放行 / 抛错放行 / 超时放行 / prompt 含目标与轨迹 / prompt 声明「慢不算问题」/ 无轨迹不编造
-- `tests/plugins/watchdog.test.ts` +7 例：缺省关闭不烧调用、STUCK 触发 `reason="stalled"`、PROGRESSING 放行、审查期间有新进展放行、未到阈值不审、无轨迹不审、快照暴露配置
-- `tests/core/agent-worker.test.ts` +3 例：目标取用户消息、多轮取最后一条、step 后轨迹追加摘要
+- `tests/plugins/watchdog-judge.test.ts`：PROGRESSING / STUCK / 带解释的 STUCK / 两词并存取首个 / 无法解析放行 / 空输出放行 / 抛错放行 / 超时放行 / prompt 含目标与轨迹 / prompt 声明「慢不算问题」/ 无轨迹不编造
+- `tests/plugins/watchdog.test.ts` 追加用例：缺省关闭不烧调用、STUCK 触发 `reason="stalled"`、PROGRESSING 放行、审查期间有新进展放行、未到阈值不审、无轨迹不审、快照暴露配置
+- `tests/core/agent-worker.test.ts` 追加用例：目标取用户消息、多轮取最后一条、step 后轨迹追加摘要
 
 #### 七、边界
 

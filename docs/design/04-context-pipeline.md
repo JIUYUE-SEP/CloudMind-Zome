@@ -4,7 +4,7 @@ title: "ContextPipeline 分层与降级"
 status: 现行
 since: 2.0.0
 verified: 2026-11-10
-code: ["services/engine/src/context/pipeline.ts"]
+code: ["services/engine/src/context/pipeline.ts", "services/engine/src/memory/topic/compressor.ts", "services/engine/src/memory/topic/queue.ts", "services/engine/src/memory/reconcile.ts", "services/engine/src/mind/mind-files.ts"]
 supersedes: []
 superseded_by: null
 ---
@@ -12,10 +12,11 @@ superseded_by: null
 # ContextPipeline v2 设计文档
 
 > 本文是 §4 设计合同；原则与不变量见 `DESIGN.md`，当前数字见 `STATUS.md`，历史版本见 `docs/legacy/`。
+> 2026-11-10 对账修正：§三 接口块标为设计期草案并按实现回填（assemble 返回 `AssembleResult`、`AssembleInput` 六字段、检测/压缩改指真实函数）；§九 补压缩队列退避重试/摘要注入检测降级/话题单桶限制（§9.4）、M4 合计阀与 H2 预算热更（§9.1）、去重上限（Phase 5）；Phase 7 补落盘过滤与 `mind-failed.jsonl`；删实施记录实测例数与可漂移验收数字；重复的「五、」章节顺延（现行实现口径补记改为 §九）；`code:` 扩到话题压缩/对账/MIND 五条。
 
 > 版本：v2 | 日期：2026-07-17（2026-07-22 更新状态） | 作者：维克托（为 TS 重写整理）
 > 参考：Python 遗留实现（commit f390431^ 之前）、grok-build compaction 设计
-> 状态：**Phase 1–7 全部已实现**（Phase 1 见 `docs/legacy/reviews/2026-07-17-context-pipeline-phase1-review.md`；Phase 4 于 2026-08-19 完成，实施报告 `docs/legacy/implementation-reports/context-pipeline-phase4.md`）
+> 状态：**Phase 1–7 均已落地**（Phase 1 见 `docs/legacy/reviews/2026-07-17-context-pipeline-phase1-review.md`；Phase 4 于 2026-08-19 完成，实施报告 `docs/legacy/implementation-reports/context-pipeline-phase4.md`；Phase 4 的话题检测 v2 由方案 C 的 LLM 裁判/复核替代、不另建；Phase 6 为规则版基础框架，embedding 版检索未做）
 > 注：实现期曾短暂引入 L1.5（平台能力层），已于 2026-07-21 移除（commit `ba7f726`）；L2 @提及层因无生产者于 2026-08-18 删除（M7）。当前层列为 L1/L3/L4/L5/L6-core/L6-ext，下文涉及 L2 的现行描述均已按删除后口径标注。
 
 ---
@@ -141,6 +142,8 @@ services/engine/src/mind/
 
 ### 核心接口（TS）
 
+> **设计期草案（历史）**：本节接口写于 TS v2 设计阶段，其中 `TopicSignal`/`TopicDetector`/`Compressor`/`TopicMetadata` 从未实现（全仓无对应符号）；2026-11-10 已按现行实现回填关键签名，其余以代码为准。
+
 ```typescript
 // context/pipeline.ts
 export interface ContextPipelineConfig {
@@ -154,49 +157,59 @@ export interface ContextPipelineConfig {
 
 export interface AssembleInput {
   agentId: string;
-  history: ChatMessage[];           // 当前会话完整历史
+  history: ChatMessage[];           // 当前会话完整历史（L3）
   mindContext: string;              // L1 人格文件内容
   tools: ToolSchema[];              // L6 工具定义
   // L2 @提及层已于 2026-08-18 删除，原 mentionDesc 字段随之移除
   sourceId: string;                 // 当前场景 ID（session/group）
   sourceName?: string;
+  // 阶段 3–5 增补字段（现行实现）：
+  topicSummaries?: TopicSummary[];      // L5 话题摘要（时间倒序）
+  semanticMemories?: SemanticMemory[];  // L4 语义检索结果（score 降序）
+  mindChunks?: MindChunk[];             // MIND.md 经验命中块（伪装 assistant 历史）
+  retrievalFailed?: boolean;            // 检索失败 → 组装层尾随 system 明确告知
+  skillRestore?: string;                // 规程自动恢复（尾部 system，单技能 4000 / 总量 8000）
+  handoffPinned?: string;               // 换班交接书置顶注入（永不参与降级）
+}
+
+export interface AssembleResult {
+  messages: ChatMessage[];
+  tools: ToolSchema[];              // 降级后的工具列表（L6-ext 裁剪在此生效；调用方必须用返回值）
 }
 
 export class ContextPipeline {
-  async assemble(input: AssembleInput): Promise<ChatMessage[]>
-
-> 后续增补（阶段 5 二期）：`AssembleInput` 新增 `skillRestore` 通道——最近一条 L5 摘要 frontmatter 记 `usedSkills` 时，worker 重取技能规程正文经此通道以尾部独立 system 消息注入（不碰 L1 固定前缀；「数据非指令」声明；尺寸护栏单技能 4000 / 总量 8000）。详见本文 §八「现行实现口径补记」§8.6。
+  async assemble(input: AssembleInput): Promise<AssembleResult>
+  // 预算热更（H2）：syncMaxContextTokens(value): boolean —— 逐回合同步，不重建实例
 }
 
-// memory/topic/detector.ts
-export interface TopicSignal {
-  type: 'same' | 'new_topic' | 'new_subtopic';
-  label?: string;                   // 如 "前端-React状态管理"
-  importance?: 'high' | 'normal' | 'low';
-}
+// memory/topic/detector.ts（现行；设计期的 TopicSignal/TopicDetector 从未实现）
+export function detectTopicBoundary(input: TopicBoundaryInput): "new_topic" | "same"
+// 规则三条：显式切换词 / 时间窗（默认 30 分钟）/ 消息数阈值（默认 20 条）；
+// 语义/关键词边界由方案 C 的 LLM 裁判（judgeTopicBoundary）承担，不在此函数
 
-export interface TopicDetector {
-  detect(recentMessages: ChatMessage[]): Promise<TopicSignal>;
-}
-
-// v1 规则版：基于关键词 + 时间间隔 + 用户显式切换
-// v2 LLM 版：小模型（如 K3-cheap）做分类
-
-// memory/topic/compressor.ts
-export interface Compressor {
-  compress(messages: ChatMessage[], metadata: TopicMetadata): Promise<CompressedTopic>;
-}
+// memory/topic/compressor.ts（现行；设计期的 Compressor/TopicMetadata 从未实现）
+export async function compressTopic(
+  segment: TopicSegment, provider: LLMProvider, model: string, timeoutMs?: number,
+): Promise<CompressedTopic>
+export async function compressTopicTwoPass(
+  segment: TopicSegment, provider: LLMProvider, model: string, timeoutMs?: number,
+): Promise<CompressedTopic>
+// Phase 4 双程压缩：第二程失败/超时/解析空一律回退第一程草稿（永不更差）
 
 export interface CompressedTopic {
   topicId: string;
+  label: string;                    // 话题主题（LLM 生成或兜底"（未命名话题）"）
   summary: string;                  // LLM 生成的摘要
   keyPoints: string[];              // 关键决策/事实
   msgIds: string[];                 // 被压缩的消息 ID
   importance: 'high' | 'normal' | 'low';
   compressedAt: string;
-  sourceName: string;               // 场景名（用于跨场景标注）
+  sourceId: string;                 // 场景（用于跨场景标注）
+  sourceName?: string;
 }
 ```
+
+> 后续增补（阶段 5 二期）：`AssembleInput.skillRestore` 通道的注入语义与尺寸护栏（单技能 4000 / 总量 8000）详见本文 §九「现行实现口径补记」§9.6；`AssembleInput.handoffPinned`（交接书置顶）的写入与续跑语义见 §12《核心运行时（AgentWorker / ReAct / 换班移交）》。
 
 ### 压缩存储
 
@@ -391,7 +404,7 @@ return 0.3;                              // 三个月以上保底 30%
 - [x] 单元测试：降级路径全覆盖（L5/L4/L6-ext/L3 逐级，`tests/context/`）
 - [x] 集成到 `react/turn.ts`：替换现有的直接 messages 传递
 
-**验收**：超窗口时不再报错，能按 L5 → L4 → L6-ext → L3 顺序降级。✅ 已达（13 个 mock 集成测试）
+**验收**：超窗口时不再报错，能按 L5 → L4 → L6-ext → L3 顺序降级。✅ 已达（验收用例见 Phase 1 实施提交；当前测试规模见 `STATUS.md`）
 
 ### Phase 2：话题压缩（约 1 周）— ✅ 已完成（2026-07-21）
 
@@ -443,13 +456,13 @@ Messages（动态，自然对话流）：L4/L5 伪装成的 user 历史消息 �
 - [x] 第三人称改写（"用户之前提到过…"，避免"你/我/我们"亲密错觉）；跨场景命中自然化标注（"在另一个对话里"）
 - [x] 时间真实：伪装消息 `createdAt` 保留原始时间戳，正文渲染 `[YYYY-MM-DD HH:mm · N天前]`，心智可算时间差
 - [x] 置信度分档（`classifySimilarity`，按 `similarity` 判定）：> 0.7 正常注入；(0.5, 0.7] 模糊化（"好像提到过…这段记忆有些模糊"）；≤ 0.5 丢弃
-- [x] 多轮去重：pipeline 按 sourceId 记录已注入 id（`mem:`/`topic:` 前缀，64 会话 FIFO），只标记降级后实际注入的条目；新会话隔离
+- [x] 多轮去重：pipeline 按 sourceId 记录已注入 id（`mem:`/`topic:` 前缀，64 会话 FIFO，单会话 256 条目上限 FIFO），只标记降级后实际注入的条目；新会话隔离；`subagent_`/`blueprint:` 一次性会话不登记去重状态（id 不复用且高频创建，避免挤占 FIFO 槽位）
 - [x] 检索失败明确告知：L4 检索/L5 压缩档读取失败 → `retrievalFailed` → 尾随 system 消息（agent-worker 接线）
 - [x] 长度控制：单条 > 500 字符摘要化（保留首尾、标注中段省略字数）
 - [x] 与话题压缩衔接：`latestSummaries` 返回结构化 `TopicSummary{id,label,text,createdAt}`；已归档原文默认仍被 L4 排除（不变），importance=high 话题为例外——保留向量并从归档回读原文（2026-11-04）
 - [x] 降级策略不变：L5 → L4 → L6-ext → L3
 
-**验收**：`tests/context/recall.test.ts`（17 例）+ assembler/pipeline/agent-worker 集成用例——自然融入（无 system 元信息）、第三人称、时间戳保留、失败告知、多轮不重复、头部前缀跨轮一致（缓存命中）。
+**验收**：`tests/context/recall.test.ts` + assembler/pipeline/agent-worker 集成用例——自然融入（无 system 元信息）、第三人称、时间戳保留、失败告知、多轮不重复、头部前缀跨轮一致（缓存命中）。
 
 ### Phase 6：SOUL.md / MIND.md（2026-07-23）— ✅ 基础框架已实现
 
@@ -468,7 +481,7 @@ Messages（动态）：L4/L5 伪装 user 历史与 L3 按时间归并 → MIND.m
 - [x] Phase 1 不参与降级与多轮去重（量小；与个人格同为"自我"连续性）；缓存前缀跨轮字节一致
 - [ ] 后续扩展：embedding 版检索
 
-**验收**：`tests/mind/mind-files.test.ts`（15 例）+ `tests/context/pipeline-mind.test.ts` + assembler/agent-worker/api 集成用例——SOUL 加载与兜底、MIND 解析与话题检索、L1 不含 MIND、注入位置在热上下文之后、缓存前缀稳定、新建 Agent 默认文件落盘。
+**验收**：`tests/mind/mind-files.test.ts` + `tests/context/pipeline-mind.test.ts` + assembler/agent-worker/api 集成用例——SOUL 加载与兜底、MIND 解析与话题检索、L1 不含 MIND、注入位置在热上下文之后、缓存前缀稳定、新建 Agent 默认文件落盘。
 
 ### Phase 7：MIND.md 经验自动沉淀（2026-07-23）— ✅ 已实现
 
@@ -483,6 +496,7 @@ Messages（动态）：L4/L5 伪装 user 历史与 L3 按时间归并 → MIND.m
 ```markdown
 ## 指挥官偏好：不用 emoji
 ---
+schema: 1
 source: topic-{topicId}
 created: 2026-07-23T17:00:00Z
 confidence: 0.9
@@ -490,7 +504,7 @@ confidence: 0.9
 指挥官明确表示不使用 emoji，所有回复与文档中避免。
 ```
 
-frontmatter 支持来源追溯（source）、时间衰减（created）、置信度分档（confidence，沿用 P5 的 >0.7 正常 / 0.5-0.7 模糊化 / ≤0.5 不写入口径——提取阶段 ≤0.5 直接不落盘）。
+frontmatter 支持来源追溯（source）、时间衰减（created）、置信度分档（confidence，沿用 P5 的 >0.7 正常 / 0.5-0.7 模糊化 / ≤0.5 不写入口径——提取阶段 ≤0.5 直接不落盘）；`schema` 为版本字段（`versioning.ts` 迁移链用，旧块无此行按 v1 读）。
 4. **写权限：仅系统自动提取**。现阶段不开放 agent 对话中主动"记一条经验"的通道（防模型滥用写权限），后续再评估。
 
 **去重**：规则版先行——双重门槛：新块标题与已有块标题的整体 token Jaccard ≥ 0.6 **且**主体段（冒号/破折号末段）有共享 token 时，并入已有块正文追加一行补充（仍不删除原文），否则独立成块（主体段约束防止「指挥官偏好：饮食」/「指挥官偏好：穿搭」这类共享前缀标题误并）。LLM 合并留待规模上来后再说。
@@ -501,16 +515,17 @@ frontmatter 支持来源追溯（source）、时间衰减（created）、置信�
 
 - [x] 提取时机：`compressor.ts` 的 prompt 追加「经验：」区（标题 | 置信度 | 正文，0-N 条，没有留空）；同一次压缩调用返回 `CompressedTopic.experiences`，压缩模型不变
 - [x] 落档后写入：agent-worker 的 CompressionQueue 回调在 `writeCompressedTopic` 成功后 `appendMindExperiences`（source=`topic-{topicId}`、created=压缩时间）；失败仅 warn 跳过，不影响压缩主流程
-- [x] `appendMindExperiences`（`src/mind/mind-files.ts`）：append-only（只加不改）；confidence ≤ 0.5 / 空标题 / 空正文直接不落盘；双重门槛（标题整体 Jaccard ≥ 0.6 且主体段共享 token）并入已有块正文追加一行补充（原文不删、frontmatter 不动），否则独立成块；tmp + rename 原子写
+- [x] `appendMindExperiences`（`src/mind/mind-files.ts`）：append-only（只加不改）；confidence ≤ 0.5 / 空标题 / 空正文直接不落盘；**落盘前三类注入过滤**：`isInjectionSuspect`（注入祈使模式）、`isImperativeDisguise`（祈使开头，与置信度解耦）、`isHighConfidenceImperative`（高置信 + 祈使开头）命中即跳过；双重门槛（标题整体 Jaccard ≥ 0.6 且主体段共享 token）并入已有块正文追加一行补充（原文不删、frontmatter 不动），否则独立成块；tmp + rename 原子写
+- [x] 写盘失败旁路：tmp/rename 失败（如 Windows 文件占用超重试窗口）时整批经验转写 `mind-failed.jsonl`（防永久丢失），warn 留痕、不抛错、不影响压缩主流程
 - [x] 解析器升级：`parseMindChunks` 跳过块首 frontmatter 围栏段（字段挂在 MindChunk.source/created/confidence 上，raw 原样保留）；检索打分仍只看 heading + content
 - [x] 注入消息正文无 frontmatter：`mindToMessage` 改由 heading + content 重组（raw 仅审计用）
 - [x] 区间隔离：压缩解析按区截取（关键结论不吃经验区的 dash 行）；坏行跳过、置信度 clamp 0-1
 
-**验收**：压缩落档后 MIND.md 出现带 frontmatter 的经验块；无经验可提时文件不变；frontmatter 不出现在注入消息正文；重复经验按规则合并；engine 测试全绿（2026-07-28 实测 690 例）。
+**验收**：压缩落档后 MIND.md 出现带 frontmatter 的经验块；无经验可提时文件不变；frontmatter 不出现在注入消息正文；重复经验按规则合并；engine 测试全绿。
 
 ---
 
-## 五、风险与权衡
+## 六、风险与权衡
 
 1. **LLM 压缩成本**：每次压缩都是一次完整 LLM 调用。建议用便宜模型（K3-cheap / GLM-flash 级别），主模型不参与压缩。
 2. **压缩丢失信息**：LLM 摘要注定有损。缓解：memory flush 把关键决策/事实显式写入 memory 文档，不依赖摘要保留。
@@ -519,16 +534,16 @@ frontmatter 支持来源追溯（source）、时间衰减（created）、置信�
 
 ---
 
-## 六、验收标准
+## 七、验收标准
 
 1. **功能**：1000 轮长对话不报错、不丢失人格、能回忆早期设定
-2. **性能**：assemble 延迟 < 100ms（不含 LLM 压缩调用）
+2. **性能**：assemble 延迟 < 100ms（不含 LLM 压缩调用）——**设计期目标，无基准测试、不做门禁断言**（`services/engine/bench/` 无 assemble benchmark；实现上降级计数为增量实现，不逐轮全量重算）
 3. **可审计**：指挥官能查看任意 Agent 的 `_compressed/` 目录，理解记忆被压成了什么样
 4. **可配置**：上下文预算（`maxContextTokens` / `reserveRatio`）、压缩模型（`compressionModel`）、话题检测窗/阈值、L4 topK/minScore 等 Agent 级字段可配；"触发比例"无对应实现（每轮无条件 assemble）；差异化保留已由 Phase 4 落地（L5 最近一个 `high` 档常驻 + L4 `mem:` 条目 high 不衰减）
 
 ---
 
-## 七、参考资料
+## 八、参考资料
 
 - Python 原实现：`git show f390431^:backend/engine/context/context_pipeline.py`
 - Python 压缩：`git show f390431^:backend/engine/memory/topic_compression/`
@@ -538,17 +553,20 @@ frontmatter 支持来源追溯（source）、时间衰减（created）、置信�
 
 ---
 
-## 八、现行实现口径补记（2026-11-10 自 §1 原 §4.4 迁入）
+## 九、现行实现口径补记（2026-11-10 自 §1 原 §4.4 迁入）
 
 > §一–§七 是 v2 的设计论证与实施记录；本节补齐原《架构文档》§4.4 中属于本合同、但在上文尚未出现的**现行实现口径**（按机制拆分时逐条核对，只补缺口，不重写上文）。代码位置与常量为准。
+> 编号说明：本章 2026-11-10 因修正重复的「五、」顺延为 §九（原 §八），子节 8.x 统一改为 9.x；旧引用「§4 §8.x」按 9.x 阅读。
 
-### 8.1 预算与计量
+### 9.1 预算与计量
 
 - **预算三档解析**：`maxContextTokens` 按「型号表 `contextWindow` → Agent `maxContextTokens` → 缺省 `80000`」三档解析，`reserveRatio=0.1`（保留 10% 给输出）；消费点 `core/pipeline-factory.ts`、`compute/context-window.ts`
 - **Token 计数口径**：`@dqbd/tiktoken` cl100k_base，每条消息 +4 overhead，与 provider 实际发送内容对齐（`id`/`createdAt` 不计入）
-- **工具结果截断**：单条上限 = 预算 × 20%（兜底 16000 tokens），保留头尾（`context/truncate.ts`）；截断时清理失去前置 assistant `toolCalls` 的孤儿 tool 消息，避免 provider 400
+- **工具结果截断**：单条上限 = 预算 × 20%（兜底 16000 tokens），保留头尾（`context/truncate.ts`）；截断只改文本、不删消息——失去前置 assistant `toolCalls` 的孤儿 tool 消息由回合入口的历史清洗（`context/history-sanitize.ts` 的 `stripUnansweredToolCalls`）与 L3 降级截断（`downgrade.ts` 的 `truncateHotContext` 丢弃头部孤立 tool）清理，避免 provider 400
+- **单步工具结果合计阀（M4）**：单步多工具结果合计上限 = 预算 × 40%（`core/react/turn.ts` 的 `TOOL_STEP_TOTAL_BUDGET_RATIO`），超出时逐条二次截断、末位以 `TOOL_STEP_OVERFLOW_PLACEHOLDER` 占位收尾（绝不静默吞掉整条结果），防「5 条 × 20% 叠加击穿窗口」
+- **预算热更（H2）**：`ContextPipeline.syncMaxContextTokens` 逐回合同步（型号表/agent 预算变化无需重启 worker）；只接受正有限数，非法值 warn 拒绝并保持现有预算；生产路径由 `contextPipelineHotSync` 开关启用（测试/自定义 pipeline 不被覆盖）
 
-### 8.2 现行分层与降级档位
+### 9.2 现行分层与降级档位
 
 | 层级 | 内容 | 降级策略 |
 |------|------|----------|
@@ -557,32 +575,34 @@ frontmatter 支持来源追溯（source）、时间衰减（created）、置信�
 | L4 | 语义检索结果（`SemanticMemory[]`，score 降序；经 recall 自然化为伪装 user 历史消息） | keep-10 → 5 → 3 → 丢弃（保留高相关） |
 | L5 | 话题摘要（最近压缩档，时间倒序；同经 recall 自然化） | drop-oldest 逐条丢弃最旧 |
 | L6-core | 核心工具描述（内置 15 工具含 dispatch 系，2026-08-26 分流封口） | 不降级 |
-| L6-ext | 扩展工具描述（`mcp__`/`ext__` 前缀动态工具，经 `context/tool-classify.ts` 名字前缀分流；读不到合法名字 fail-safe 归 core。按需工具目录（2026-08-26）下，未取回的动态工具**不进本层**，只占 L1 目录一行；经 `load_tool` 取回即注入——session 粘性 loaded set（LRU 16，MRU 在前），turn 每步 `refreshTools` 步前重读并与 assemble 存活集对账（被裁件不因 refresh 复活，显式重复取回合法复活）） | halve（MRU 保前部 = 保最近取回）→ 丢弃 |
+| L6-ext | 扩展工具描述（`mcp__`/`ext__` 前缀动态工具，经 `context/tool-classify.ts` 名字前缀分流；读不到合法名字 fail-safe 归 core。按需工具目录（2026-08-26）下，未取回的动态工具**不进本层**，只占 L1 目录一行；经 `load_tool` 取回即注入——worker 级（同 agent 跨会话共享）粘性 loaded set（LRU 16，MRU 在前），turn 每步 `refreshTools` 步前重读并与 assemble 存活集对账（被裁件不因 refresh 复活，显式重复取回合法复活）） | halve（MRU 保前部 = 保最近取回）→ 丢弃 |
 
 降级顺序：**L5 → L4 → L6-ext → L3**（`context/layers.ts` `DOWNGRADE_ORDER`，与本文 §三 一致，此处只重复档位）。
 
-### 8.3 L1 人格层合成
+### 9.3 L1 人格层合成
 
 `composePersonaLayer`（`src/mind/mind-files.ts`）：`AgentConfig.persona`（编辑器「人设」页那份）与 SOUL.md 合成同一段人格文本——SOUL.md 仍是默认模板（从未自定义）时 persona **取代**模板（避免「新诞生的数字心智」与用户自定人设互相打架）；SOUL.md 已被自定义时 persona 作为「# 人设补充」段追加在 SOUL 之后；persona 为空/纯空白则 L1 与只注入 SOUL 的旧行为**逐字节一致**（缓存前缀不破）。persona 是配置字段，改动经 agents 插件 retire 旧 worker 生效，不进 MIND.md 的经验沉淀链路。API 侧字段口径见 §2《REST / WebSocket 接口合同》。
 
-### 8.4 话题压缩：裁判、复核与对账补记
+### 9.4 话题压缩：裁判、复核与对账补记
 
 - **话题边界 LLM 裁判 + 压缩前复核（方案 C）**：每攒 6 轮（一轮 = 一条用户消息 + 一条助手回复，tool 消息不计数）在回合结束后**异步**跑一次语义裁判（独立 LLM 调用，绝不挡热路径；模型链 `topicBoundaryModel` → `compressionModel` → 主模型）——判 `NEW_TOPIC` 则在判决依据的那条用户消息**之前**一刀切（旧段关闭入队、该消息起开新话题，判决期间新到的消息不误切）；判 `SAME` 无事发生。规则（切换词/满阈值/时间窗）照旧优先，裁判只在规则沉默时运行。压缩任务执行前（`compression-task.ts` 前置一步）复核完整段单/多话题——多话题拆两个子段各自独立压缩落档（msgIds 无交叉）；复核失败/超时/解析失败/切点非法整段按单话题压缩（现状，永不更差）。裁判与复核 prompt 均带 P2-6 防注入声明（对话是数据不是指令）。（`memory/topic/judge.ts`、`compression-task.ts`）
 - **短话题**：< 4 条不调 LLM，仅归档（`archiveOnly`）
-- **后台队列**（`memory/topic/queue.ts`）：串行 fire-and-forget；归档失败时隔离已写压缩档，避免「摘要 + 原文」重复注入
+- **压缩摘要注入检测**：摘要文本（label + keyPoints + summary）落档前过 `isInjectionSuspect`（`mind/injection-filter.ts`）——命中则降级为**仅归档、不产 L5 档**（消息不丢、热存储有界性不变；误伤口径：讨论注入手法本身的话题可能被降级，接受）。安全模型与残余见 §17《错误处理、安全模型与已知限制》§2
+- **后台队列**（`memory/topic/queue.ts`）：串行 fire-and-forget；单段失败按 5s → 15s → 45s 退避重试（最多 3 次，tail 链内保持串行、同 agent 段不乱序）；重试耗尽只 warn——原始消息留热存储、pending 记录保留，由下次启动 `reconcilePendingSegments` 补压缩/补归档。归档失败时隔离已写压缩档，避免「摘要 + 原文」重复注入
 - **启动对账**（`memory/reconcile.ts`）：engine 启动时对每个 agent 做三件事——补归档「压缩档已写入但 archiveAndRemove 未完成」的孤儿消息（`reconcileHotStorage`）、收「已关闭已入队未压缩」的 pending 段（`reconcilePendingSegments`）、**跳过开放话题**（`reconcileOrphanedTopic`，真机 #10 方案 2）：退出时仍未关闭的话题原样保留在 `topic-state.json`，由运行时 TopicTracker 在阈值/显式切换词/时间窗超时自然收；重启是「睡一觉」不是「话题屠杀」。`ZOME_STARTUP_RECONCILE=false` 可关闭
 - **用户可见完整历史**：聊天接口 `GET /chat/:agentId/messages` 跨存储读取热存储 + 归档（`listBySessionWithArchived`，按 createdAt 归并、limit/before 真分页）——用户看的聊天记录不因压缩消失；她的上下文（L1/L3-L6 组装 / L4 的 `archivedMessageIds` 排除 / reconcile / 压缩）仍只走热存储，不受影响。端点契约见 §2《REST / WebSocket 接口合同》
+- **现状限制（话题作用域）**：话题跟踪按 agent 单桶、不按会话——私聊/群聊/subagent/scheduler/intermind 的消息可进同一话题段，L5 摘要可能跨场景串味（登记见 §1《系统总览与启动链》§7 已知限制；对应 `NEXT_STEPS.md` K2）
 
-### 8.5 L4 检索侧的尺寸与准入常数
+### 9.5 L4 检索侧的尺寸与准入常数
 
 - 候选放大 2 倍 → 当前历史去重 → 已压缩话题原文排除（normal/low 档；high 档放行并回读归档正文，见 §11《长期记忆召回对齐》）→ 算 `similarity` 与 `score = similarity × 分段时间衰减`（<7d 1.0 / <30d 0.8 / <90d 0.5 / 保底 0.3）→ `semanticMinScore` 过滤 `similarity`（不看衰减，旧记忆不因年龄被挡）→ 按 `score` 降序取 `semanticTopK`（默认 10）
 - **检索侧单条文本按 2000 字符截断**（`MAX_INJECT_CHARS`，与索引侧一致）；注入侧另有 500 字符上限（`MAX_MEMORY_CHARS`，见本文 §五「实施路线」Phase 5），两者不是同一个数
 - 压缩档 `msg_ids` 汇总（`archivedMessageIds`）按档缓存，(mtimeMs, size) 指纹失效，L4 检索与启动对账复用，不再每轮全量读 `_compressed/*.md`
 
-### 8.6 注入通道补记：skillRestore（规程自动恢复，阶段 5 二期）
+### 9.6 注入通道补记：skillRestore（规程自动恢复，阶段 5 二期）
 
 最近一条 L5 摘要 frontmatter 记 `usedSkills` 时，组装经 `skillService` 重取这些技能正文，以**尾部独立 system 消息**注入（不碰 L1 固定前缀；声明「规程数据、安全准则优先」；单技能截 4000 / 总量截 8000；取失败静默跳过）；保护期 = 该摘要为最新 L5 的窗口（见「核心接口」处的 `AssembleInput.skillRestore` 注）。
 
-### 8.7 Agent 级配置透传
+### 9.7 Agent 级配置透传
 
-以下字段由 `packages/shared` 的 `AgentConfig` 定义、`plugins/agents` 装配时逐项透传到 worker（缺省与取值范围见 §2《REST / WebSocket 接口合同》的 Agent 配置项表，本文不重复列缺省）：`maxContextTokens`、`reactMaxSteps`（ReAct 防空转保险丝，缺省 100，clamp 1-500）、`handoffMaxShifts`（棒数保险丝，缺省 5，clamp 1-10）、`compressionModel`、`topicBoundaryModel`（话题边界裁判/复核模型）、`twoPassCompression`（双程压缩，缺省关）、`topicDetectionWindowMinutes`、`topicMessageThreshold`、`semanticSearchEnabled`（同时门控检索与索引）、`semanticTopK`、`semanticMinScore`、`subagentNotify`（终态通知注入，缺省开）、`trustAllTools`（全部信任开关，缺省关）。非法取值在引擎侧 clamp 并 warn。
+以下字段由 `packages/shared` 的 `AgentConfig` 定义、`plugins/agents` 装配时逐项透传到 worker（缺省与取值范围见 §2《REST / WebSocket 接口合同》的 Agent 配置项表，本文不重复列缺省）：`maxContextTokens`、`reactMaxSteps`（ReAct 防空转保险丝，缺省 100，clamp 1-500）、`handoffMaxShifts`（棒数保险丝，缺省 5，clamp 1-10）、`compressionModel`、`topicBoundaryModel`（话题边界裁判/复核模型）、`twoPassCompression`（双程压缩，缺省关）、`topicDetectionWindowMinutes`、`topicMessageThreshold`、`semanticSearchEnabled`（同时门控检索与索引）、`semanticTopK`、`semanticMinScore`、`trustAllTools`（全部信任开关，缺省关）。非法取值在引擎侧 clamp 并 warn。`subagentNotify`（终态通知注入，缺省开）例外：它不经装配层透传到 worker，由 `subagent/notify.ts` 读 agent 配置决定是否注入终态通知。

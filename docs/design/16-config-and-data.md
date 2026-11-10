@@ -4,7 +4,7 @@ title: "配置系统与数据目录（config.json / Provider 装配 / DATA_DIR�
 status: 现行
 since: 2.0.0
 verified: 2026-11-10
-code: ["services/engine/src/config/repository.ts", "services/engine/src/config/crypto.ts", "services/engine/src/provider/protocols/index.ts"]
+code: ["services/engine/src/config/repository.ts", "services/engine/src/config/crypto.ts", "services/engine/src/provider/protocols/index.ts", "services/engine/src/config/paths.ts", "services/engine/src/plugins/llm/index.ts"]
 supersedes: []
 superseded_by: null
 ---
@@ -12,6 +12,7 @@ superseded_by: null
 # 配置系统与数据目录（config.json / Provider 装配 / DATA_DIR）
 
 > 本文是 §16 设计合同；总览与不变量见 [DESIGN.md](../../DESIGN.md)，当前数字见 `STATUS.md`，历史见 `docs/legacy/`。
+> 2026-11-10 对账修正：config.json 补 `schemaVersion` 与装载/保存失败语义、DATA_DIR 树补 5 项、responses reasoning 数组化、`protocol()` 回落口径、anthropic cache_control/signature 表述、crypto KDF 与旧密文双布局、来源改符号引用、`code:` 补 `config/paths.ts` 与 `plugins/llm/index.ts`、Provider 退役范围。
 
 > 拆自 §1《系统总览与启动链》原 §6.1–§6.3（配置系统，2026-11-10 按机制拆分；内容不删减，只重写节内编号与跨文档引用）。
 > 一句话边界：本文管「配置长什么样、密钥怎么落盘、Provider 怎么装配、数据落在哪」；装配时序见 §1《系统总览与启动链》§4 启动链，SSRF 与密钥安全的取舍见 §17《错误处理、安全模型与已知限制》。
@@ -22,6 +23,7 @@ superseded_by: null
 
 ```json
 {
+  "schemaVersion": 1,
   "providers": [],
   "settings": {
     "memory": {
@@ -46,11 +48,18 @@ superseded_by: null
 }
 ```
 
-> 以上为**全字段骨架**（值列缺省）。`settings` 全部字段可选，缺席按缺省处理，老 `config.json` 无需迁移：
+> 以上为**全字段骨架**（值列缺省）。`settings` 全部字段可选，缺席按缺省处理，老 `config.json` 无需迁移（引擎每次 save 盖当前 `schemaVersion` 版本戳；无此字段的旧文件按 v1 读，无需手工迁移）：
 > `memory` 四个参数是早期「阈值压缩」记忆管线的遗留字段——当前版本由话题压缩（Phase 2）接管，**引擎侧已无消费方**（读写接口保留以免破坏老配置，设置页已改为只读废弃说明；话题边界与压缩节奏改在 Agent 级配置 `topicMessageThreshold` / `topicDetectionWindowMinutes` / `compressionModel`）；`sidecarAutoStart` 缺省 `false`（与不启用恒等）；`watchdog.enabled` 缺省 **true**（故障恢复不该要用户先发现），`semanticReview.enabled` 缺省 **false**（会产生额外模型调用，不能升级后自动烧钱），`afterMs` 缺省取 `stallThresholdMs` 一半。
 > 看门狗参数怎么调、按症状怎么查见 [`看门狗调参.md`](../status/看门狗调参.md)；`sidecarAutoStart` 的运行路径见 §1《系统总览与启动链》§3 层间边界（两条启动路径）。
 
 > 凭据（Provider API Key、`tavilyApiKey`）以 `enc:` 前缀经 `services/engine/src/config/crypto.ts` AES-256-GCM 加密后落盘；API 返回时脱敏为 `"***"`。
+> 加密兼容约束（改 `crypto.ts` 时不可破坏）：主密钥的 env 来源 `CLOUDMIND_MASTER_KEY` 经 scrypt（固定盐 `"cloudmind-zome"`）派生，**非直接当密钥**；密文兼容新旧两种布局——新布局 `iv(16)+authTag(16)+data`，旧布局另有 16B salt 前缀（已停止生成但仍可解）。
+>
+> 装载/保存失败语义（防丢数据；安全取舍见 §17）：
+> 1. 文件损坏：JSON 解析失败 → 隔离为 `config.json.corrupt-<ts>` 后再抛错，**绝不静默回默认**（否则后续 save 会把含加密 apiKey 的损坏文件覆盖成空配置）；
+> 2. 版本过高：`UnsupportedSchemaVersionError` 显式上抛（文件不动、不隔离、不回默认）；
+> 3. 解密失败：字段按未配置处理 + warn；`decryptFailures > 0` 时**阻断保存**，防 apiKey 被清空；
+> 4. 写入：tmp + rename 原子写；`save` / `update` 与读-改-写同队列串行，防并发交错丢更新。
 
 ## 2. Provider 配置
 
@@ -60,7 +69,7 @@ Provider 配置统一存放在 `config.json` 的 `providers` 数组中，由算�
 - **后端路由**：`services/engine/src/api/routes/compute.ts`
 - **配置仓库**：`services/engine/src/config/repository.ts`
 - **协议工厂**：`services/engine/src/provider/protocols/index.ts`（`createProtocolProvider(apiMode)`）
-- **凭据加密**：`services/engine/src/config/crypto.ts`（AES-256-GCM，主密钥来自 `CLOUDMIND_MASTER_KEY` 或自动生成的 `.master-key`）
+- **凭据加密**：`services/engine/src/config/crypto.ts`（AES-256-GCM，主密钥来自 `CLOUDMIND_MASTER_KEY` 或自动生成的 `.master-key`；env 主密钥经 scrypt 派生、密文兼容新旧布局，见 §1）
 - **SSRF 校验**：Provider `baseUrl` 禁止内网地址与文件协议（含 `::ffff:` hex 归一化与主机名 DNS 解析逐记录内网判定；已知残余：解析失败放行 + DNS 重绑定 TOCTOU，见 §17《错误处理、安全模型与已知限制》§2）
 - **启动加载**：`plugins/config` 上架 `ConfigRepository`（`services/engine/src/config/repository.ts`，负责读取/迁移/解密 `config.json`）；Provider 实例由 `plugins/llm` 工厂按 Agent 配置懒建（`findProviderConfig` / `createProvider`）
 
@@ -92,25 +101,25 @@ worker / 压缩 / 裁判零改动；resilient 重试包装对三个适配器一�
 吐 DSML 纯文本工具调用的问题）；**chat 为兼容层**（行为零变化，旧配置零破坏）。
 `ProviderConfig.apiMode` 取值 `"responses" | "anthropic" | "chat_completions"`，
 缺省 `chat_completions`；POST/PUT Provider 时校验三值，非法值 400。
-responses 适配器的 reasoning 输入 item 按 DeepSeek 文档用 plain-text `content`；
-anthropic 适配器按 DeepSeek 文档忽略 cache_control/is_error，端点归一支持
+responses 适配器的 reasoning 输入 item 的 `content` 用 `[{ type: "reasoning_text", text }]` 纯文本 part 数组（裸 string 上游 400；summary/encrypted_content 不支持）；
+anthropic 适配器不发送 cache_control（DeepSeek 忽略）、thinking 不带 signature、tool_result 的 is_error 按文档忽略，端点归一支持
 `{baseURL}/anthropic/v1/messages` 与 `{baseURL}/anthropic` 两种 baseUrl 写法。
 
 ### 2.2 型号级 apiMode 覆盖（2026-08-10 B 方案）
 
 - `ModelInfo.apiMode`（三族值，可选）：型号级协议覆盖，**缺省 = 沿用 `ProviderConfig.apiMode`**；仅当型号表存在至少一个 apiMode 覆盖时 `plugins/llm` 的 createProvider 才走 `ModelApiModeRouter`，无覆盖保持既有 per-provider 单实例路径、行为完全不变（`provider/protocols/index.ts` hasModelApiModeOverride、`plugins/llm/index.ts` createProvider）
-- **路由与预检口径**：Router 按 `(providerId, effectiveApiMode)` 建/缓存协议适配器（同一生效模式共享单实例）；chat 按当前型号生效 apiMode 选路（型号无覆盖 → provider 级 → chat_completions 兜底）；`protocol()` 预检口径固定**主型号（defaultModel）的生效协议**，不回落 provider 级（`provider/protocols/index.ts` ModelApiModeRouter）
+- **路由与预检口径**：Router 按 `(providerId, effectiveApiMode)` 建/缓存协议适配器（同一生效模式共享单实例）；chat 按当前型号生效 apiMode 选路（型号无覆盖 → provider 级 → chat_completions 兜底）；`protocol()` 预检口径 = **主型号（defaultModel）的生效协议**（型号级覆盖 → provider 级 apiMode → chat_completions）；存在型号级覆盖时以覆盖为准、不回落到 provider 级默认值（`provider/protocols/index.ts` ModelApiModeRouter）
 - **R1 型号表热更**：生产路径注入 `resolveProvider`（ConfigRepository.load + find）+ `getConfigFileStamp`（config.json mtime+size）；每次 chat/refresh 从活配置重算生效 apiMode 与协议口径（stamp 短缓存避免逐 step 整文件读+解密），型号表 PUT 加/改/删覆盖后**下一次调用即走新协议**，无需重建 Router/重启；provider 级选项（baseUrl/apiKey/requestTimeout）变化时同键适配器自动重建；活配置解析失败回落缓存/创建时快照并 warn 一次（`provider/protocols/index.ts` liveProvider、`config/repository.ts` getConfigFileStamp）
-- **PUT/DELETE provider 热更（P1-7）**：`PUT /compute/providers/:id` 与 `DELETE /compute/providers/:id` 后 `retireWorkersUsingProvider` 退役**引用它的全部 worker**（主算力链 + fallbackProviderIds 降级链），下一次 getOrCreate 按活配置重建——改 key/协议/超时即刻生效；DELETE 后走 `plugins/llm` createProvider 的"provider 不存在"明确报错，而不是 Router 回落创建时快照继续打旧端点（`api/routes/compute.ts` retireWorkersUsingProvider）
+- **PUT/DELETE provider 热更（P1-7）**：`PUT /compute/providers/:id` 与 `DELETE /compute/providers/:id` 后 `retireWorkersUsingProvider` 退役**引用它的全部 worker**（主算力链 + fallbackProviderIds 降级链），下一次 getOrCreate 按活配置重建——改 key/协议/超时即刻生效；DELETE 后走 `plugins/llm` createProvider 的"provider 不存在"明确报错，而不是 Router 回落创建时快照继续打旧端点（`api/routes/compute.ts` retireWorkersUsingProvider）。退役范围只含**主算力链 / fallback 链**；`embedderProviderId` / `imageProviderId` 引用不触发退役（配置变更下次 worker 重建生效；删除后嵌入静默降 Mock、生图报未配置）
 
-（来源：services/engine/src/provider/protocols/index.ts:62-71,136-248；plugins/llm/index.ts:57-101；config/repository.ts:116-127；api/routes/compute.ts:195-206,348-393）
+（来源：`provider/protocols/index.ts`（ModelApiModeRouter / liveProvider / hasModelApiModeOverride / createProtocolProvider）、`plugins/llm/index.ts`（createProvider / createFallback）、`config/repository.ts`（getConfigFileStamp）、`api/routes/compute.ts`（retireWorkersUsingProvider / isAllowedBaseUrl））
 
 ## 3. 数据目录
 
 ```
 DATA_DIR/  （独立 dev（pnpm dev 直跑 engine）默认 ~/.cloudmind-zome；
             sidecar 运行时由其解析统一目录并在 spawn engine 时注入）
-├── config.json            # 全局配置（Provider、记忆参数）
+├── config.json            # 全局配置（Provider；settings：tavilyApiKey / sidecarAutoStart / watchdog / memory 遗留字段）
 ├── .master-key            # 自动生成的 AES 主密钥（权限 0o600）
 ├── blueprints.jsonl       # 蓝图定义
 ├── sessions.jsonl         # 群聊会话记录（SessionRepository）
@@ -125,17 +134,22 @@ DATA_DIR/  （独立 dev（pnpm dev 直跑 engine）默认 ~/.cloudmind-zome；
 ├── plugins/               # 外部插件居住地（<name>/index.mjs 纯 JS ESM）
 ├── skills/                # 全局 Skill 目录
 ├── puppet-models/         # 傀儡型号自定义（每型号一 json；同名覆盖内置并 warn）
+├── blueprint-workspace/   # 蓝图执行临时工作区（用后即焚；崩溃可能残留）
 └── agents/{agent_id}/     # Agent 工作区
     ├── agent.json         # Agent 元数据
     ├── plugins.yml        # per-agent 器官清单（E2；缺失=该 agent 无外部插件）
+    ├── SOUL.md            # 人格核心（默认模板可被用户自定义）
+    ├── MIND.md            # 经验档案（## 分块，append-only）
     ├── messages.jsonl     # 会话消息（热存储）
     ├── messages_archived.jsonl  # 已归档消息（话题压缩后移入，可恢复）
     ├── _compressed/       # 话题压缩档（markdown + frontmatter）
     ├── topic-state.json   # 话题跟踪器开放话题状态（P1-2；重启对账保留开放话题，由运行时自然收）
     ├── memories.jsonl     # 长期记忆
+    ├── mind-failed.jsonl  # MIND.md 写失败时的经验旁路（排障用）
     ├── actions.jsonl      # 动作记录
     ├── llm_calls.jsonl    # LLM 调用记录
     ├── scheduler.jsonl    # 定时任务
+    ├── plans.jsonl        # Plan 持久化（重启 running 回退 pending）
     ├── subagent-tasks/    # 子代理任务全量输出（<taskId>.output.log）
     ├── skill-history.jsonl # Skill 工具调用记录
     ├── files/             # 工具可读写目录

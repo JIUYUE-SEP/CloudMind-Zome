@@ -21,20 +21,20 @@
 | §0 | 核心原则 | 本文 | — | — |
 | §1 | 系统总览与启动链 | 现行 | [01-architecture.md](docs/design/01-architecture.md) | `services/engine/src/bootstrap.ts` |
 | §2 | REST / WebSocket 接口合同 | 现行 | [02-api.md](docs/design/02-api.md) | `services/engine/src/api/server.ts` |
-| §3 | 工程约定与开发流程 | 现行 | [03-engineering.md](docs/design/03-engineering.md) | `package.json`、`scripts/verify-local.mjs` |
-| §4 | ContextPipeline 分层与降级 | 现行 | [04-context-pipeline.md](docs/design/04-context-pipeline.md) | `services/engine/src/context/pipeline.ts` |
+| §3 | 工程约定与开发流程 | 现行 | [03-engineering.md](docs/design/03-engineering.md) | `package.json`、`scripts/verify-local.mjs`、`.github/workflows/ci.yml`、`tools/check-test-count.mjs` |
+| §4 | ContextPipeline 分层与降级 | 现行 | [04-context-pipeline.md](docs/design/04-context-pipeline.md) | `services/engine/src/context/pipeline.ts`、`services/engine/src/memory/topic/compressor.ts`、`services/engine/src/memory/topic/queue.ts`、`services/engine/src/memory/reconcile.ts`、`services/engine/src/mind/mind-files.ts` |
 | §5 | 后台看护（心跳 + 语义审查） | 现行 | [05-watchdog.md](docs/design/05-watchdog.md) | `services/engine/src/plugins/watchdog/index.ts` |
-| §6 | Intermind 人形间私信 | 现行 | [06-intermind.md](docs/design/06-intermind.md) | `services/engine/src/intermind/service.ts` |
-| §7 | 动态工具按需目录 | 现行 | [07-tool-catalog.md](docs/design/07-tool-catalog.md) | `services/engine/src/core/dynamic-tool-loader.ts` |
-| §8 | 动态工具 blurb LLM 策展 | 现行 | [08-tool-blurb.md](docs/design/08-tool-blurb.md) | `services/engine/src/core/tool-blurb-summarizer.ts` |
-| §9 | blurb 管理面 v3 | 现行 | [09-blurb-management.md](docs/design/09-blurb-management.md) | `services/engine/src/core/tool-catalog-service.ts` |
+| §6 | Intermind 人形间私信 | 现行 | [06-intermind.md](docs/design/06-intermind.md) | `services/engine/src/intermind/service.ts`、`services/engine/src/tools/builtin/send_private_message.ts`、`services/engine/src/api/routes/intermind.ts` |
+| §7 | 动态工具按需目录 | 现行 | [07-tool-catalog.md](docs/design/07-tool-catalog.md) | `services/engine/src/core/dynamic-tool-loader.ts`、`services/engine/src/tools/builtin/load_tool.ts` |
+| §8 | 动态工具 blurb LLM 策展 | 现行 | [08-tool-blurb.md](docs/design/08-tool-blurb.md) | `services/engine/src/core/tool-blurb-summarizer.ts`、`services/engine/src/core/tool-blurb-store.ts` |
+| §9 | blurb 管理面 v3 | 现行 | [09-blurb-management.md](docs/design/09-blurb-management.md) | `services/engine/src/core/tool-catalog-service.ts`、`services/engine/src/api/routes/tool-blurbs.ts` |
 | §10 | sidecar 自启唤醒 | 现行 | [10-sidecar-autostart.md](docs/design/10-sidecar-autostart.md) | `services/engine/src/sidecar/autostart.ts` |
 | §11 | 长期记忆召回对齐 | 现行 | [11-memory-recall.md](docs/design/11-memory-recall.md) | `services/engine/src/context/semantic.ts` |
-| §12 | 核心运行时（AgentWorker / ReAct / 换班移交） | 现行 | [12-runtime.md](docs/design/12-runtime.md) | `services/engine/src/core/agent-worker.ts`、`services/engine/src/core/react/turn.ts`、`services/engine/src/handoff/registry.ts` |
-| §13 | 记忆存储与向量索引 | 现行 | [13-memory-storage.md](docs/design/13-memory-storage.md) | `services/engine/src/plugins/memory/document-store.ts`、`services/engine/src/memory/repositories/message.ts`、`services/engine/src/memory/indexer.ts` |
-| §14 | 工具系统（内置工具 / 审批 / 执行上限 / MCP / 傀儡型号） | 现行 | [14-tools.md](docs/design/14-tools.md) | `services/engine/src/tools/builtin/index.ts`、`services/engine/src/tools/mcp/wrapper.ts`、`services/engine/src/subagent/puppet-models.ts` |
-| §15 | 通信协议（WebSocket / 群聊路由） | 现行 | [15-communication.md](docs/design/15-communication.md) | `services/engine/src/api/ws/handler.ts`、`services/engine/src/api/ws/validation.ts`、`services/engine/src/conductor/conductor.ts` |
-| §16 | 配置系统与数据目录（config.json / Provider 装配 / DATA_DIR） | 现行 | [16-config-and-data.md](docs/design/16-config-and-data.md) | `services/engine/src/config/repository.ts`、`services/engine/src/config/crypto.ts`、`services/engine/src/provider/protocols/index.ts` |
+| §12 | 核心运行时（AgentWorker / ReAct / 换班移交） | 现行 | [12-runtime.md](docs/design/12-runtime.md) | `services/engine/src/core/agent-worker.ts`、`services/engine/src/core/react/turn.ts`、`services/engine/src/handoff/registry.ts`、`services/engine/src/handoff/manager.ts`、`services/engine/src/handoff/state.ts`、`services/engine/src/handoff/resume-loop.ts`、`services/engine/src/core/react/handoff-book.ts` |
+| §13 | 记忆存储与向量索引 | 现行 | [13-memory-storage.md](docs/design/13-memory-storage.md) | `services/engine/src/plugins/memory/document-store.ts`、`services/engine/src/memory/repositories/message.ts`、`services/engine/src/memory/indexer.ts`、`crates/zome-sidecar/src/vector/mod.rs` |
+| §14 | 工具系统（内置工具 / 审批 / 执行上限 / MCP / 傀儡型号） | 现行 | [14-tools.md](docs/design/14-tools.md) | `services/engine/src/tools/builtin/index.ts`、`services/engine/src/tools/mcp/wrapper.ts`、`services/engine/src/subagent/puppet-models.ts`、`services/engine/src/tools/mcp/client-manager.ts` |
+| §15 | 通信协议（WebSocket / 群聊路由） | 现行 | [15-communication.md](docs/design/15-communication.md) | `services/engine/src/api/ws/handler.ts`、`services/engine/src/api/ws/validation.ts`、`services/engine/src/conductor/conductor.ts`、`services/engine/src/api/ws/session-handler.ts` |
+| §16 | 配置系统与数据目录（config.json / Provider 装配 / DATA_DIR） | 现行 | [16-config-and-data.md](docs/design/16-config-and-data.md) | `services/engine/src/config/repository.ts`、`services/engine/src/config/crypto.ts`、`services/engine/src/provider/protocols/index.ts`、`services/engine/src/config/paths.ts`、`services/engine/src/plugins/llm/index.ts` |
 | §17 | 错误处理、安全模型与已知限制 | 现行 | [17-errors-and-security.md](docs/design/17-errors-and-security.md) | `services/engine/src/provider/protocols/shared.ts`、`services/engine/src/config/auth-token.ts`、`services/engine/src/tools/project-paths.ts` |
 
 状态机：`草稿 → 现行 → 已修订 → 已废弃`。`已废弃` 必须填 `superseded_by`，替代方在 front-matter 的 `supersedes` 里反向登记（门禁 P0 检查双向）。
@@ -44,7 +44,7 @@
 1. **鉴权不可绕过**：REST 除 `GET /health` 与 `/ws/*` 外一律要求 `Authorization: Bearer <token>`（含 `/docs`）；WS 握手校验 token + Origin 白名单。
 2. **turn.end 单发**：一轮对话只发一次 `turn.end`；异常/中断由 AgentWorker 补发，前端只在此时复位"生成中"状态；中断才带 `aborted.reason`。
 3. **热存储只含完整 step**：半截 step 不落盘；话题/记忆不变量依赖此条，取消/中断必须走统一收尾路径。
-4. **写路径收口**：`write_file`/`edit_file` 只能写 Agent 工作区 `files/` 子目录；关键状态文件在保护名单；`run_command` 为无沙箱命令，必须每次审批。
+4. **写路径收口**：`write_file` 只能写 Agent 工作区 `files/` 子目录；`edit_file` 可在该工作区内替换文件内容，但引擎自管状态文件在保护名单（`agent.json`/`messages.jsonl`/`scheduler.jsonl`/`memories.jsonl`/`actions.jsonl`/`config.json`/`.master-key`）一律拒改；`write_file`/`edit_file`/`run_command` 均不可免问、每次审批，`run_command` 为无沙箱命令。
 5. **sidecar 可选**：sidecar 不可用时向量记忆静默降级，对话与工具不受影响；不允许把 sidecar 变成启动硬依赖。
 6. **单一事实来源**：数字只写 `STATUS.md`；设计只写 `docs/design/` § 文档；历史只写 `docs/legacy/`；违反即视为缺陷。
 7. **legacy 只增不改**：`docs/legacy/` 正文不可修改，只允许追加编者注/状态行。
@@ -86,3 +86,4 @@
 | 2026-11-10 | AGENTS.md 入库（`.gitignore` 例外） | AI agent 指引唯一来源 | 新增维护面 |
 | 2026-11-10 | CHANGELOG 只记版本级事实 | 与 web `/changelog` 分工，避免第三处事实源 | 发布时追加 |
 | 2026-11-10 | 架构文档按机制拆分 §12–§17、§1 收敛为总览与启动链 | 单一机制单篇维护，减少跨机制漂移；编号冻结下只新增不复用 | 新增 6 份设计合同与 P1 归属（`code:` 各三路径，全仓唯一） |
+| 2026-11-10 | 设计合同全量语义审计与修正（四组并行，逐条对照代码） | 门禁只保证结构/索引/归属唯一，语义漂移需定期人工审计；文档与代码不一致时先判「文档问题 / 代码偏离 / 待确认」，不拿代码给文档背书 | 17 份合同逐条回填；`code:` 归属扩容到机制主体文件（P1 同提交纪律覆盖面扩大）；`edit_file` 写边界按现状登记，收窄与否转代码审计阶段 |

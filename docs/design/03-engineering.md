@@ -4,7 +4,7 @@ title: "工程约定与开发流程"
 status: 现行
 since: 2.0.0
 verified: 2026-11-10
-code: ["package.json", "scripts/verify-local.mjs"]
+code: ["package.json", "scripts/verify-local.mjs", ".github/workflows/ci.yml", "tools/check-test-count.mjs"]
 supersedes: []
 superseded_by: null
 ---
@@ -12,6 +12,7 @@ superseded_by: null
 # CloudMind-Zome 开发指南
 
 > 本文是 §3 设计合同；原则与不变量见 `DESIGN.md`，当前数字见 `STATUS.md`，历史版本见 `docs/legacy/`。
+> 2026-11-10 对账修正：启动链 23 插件清单补 `watchdog`；`topic-state.json` 损坏隔离改为"已修复"；Node 版本口径收窄为 22（更高版本指 STATUS 复现边界）；测试目录清单补 `tests/compute/`；§5.2 高级字段例外清单补四项并拆 `subagentNotify` 消费位；日志实现位置改指 `plugins/log/`；覆盖率目标标注"无门禁断言"；`code:` 增加 CI 与测试数门禁用例。
 
 > 版本：2.3 | 日期：2026-11-10
 > 面向开发者的快速上手和调试指南。
@@ -23,7 +24,7 @@ superseded_by: null
 ### 1.1 要求与技术栈
 
 **运行要求**：
-- Node.js 22+
+- Node 22（CI 与 `.nvmrc` 口径；更高版本见 `STATUS.md`「复现边界」——Node 25+ 无 corepack、Node 26 下 web 单测 31 例失败）
 - Rust（版本见 `rust-toolchain.toml`，当前 1.88）+ protoc 27+——仅当要构建/运行可选的 sidecar（向量记忆）时需要
 
 **技术栈**：
@@ -202,7 +203,7 @@ pnpm dev
   ├── services/engine/src/bootstrap.ts（薄组合根，P9 收官 + 第二阶段）
   │   ├── 挂载 23 个 Cordis 插件（log/config/llm/tools/skills/memory/mind/
   │   │   pipeline/compute/agents/conductor/blueprint/handoff/scheduler/plans/
-  │   │   intermind/subagents/perception/invariants/sidecar/http/external）
+  │   │   intermind/subagents/perception/invariants/sidecar/watchdog/http/external）
   │   ├── assertServices 启动断言（缺服务即炸，不带病进运行时）
   │   ├── serial("engine/ready")：启动对账（memory 插件）→ scheduler.start()
   │   ├── http.listen()：ApiContext 适配装配 + Fastify 路由 + 127.0.0.1:8848
@@ -229,7 +230,7 @@ cargo run --manifest-path crates/zome-sidecar/Cargo.toml
 
 ### 4.1 查看日志
 
-- engine 业务日志统一经 `src/logger.ts`（pino）输出：stdout + 内存环形缓冲多流，可通过 `GET /logs` 或前端 LogPanel 查看；级别由 `ZOME_LOG_LEVEL` 控制（默认 info，逐条诊断在 debug 级）
+- engine 业务日志经 `src/logger.ts`（re-export shim）统一取用；pino 实例在 `plugins/log/logger.ts`、内存环形缓冲在 `plugins/log/log-buffer.ts`，stdout + 环形缓冲多流，可通过 `GET /logs` 或前端 LogPanel 查看；级别由 `ZOME_LOG_LEVEL` 控制（默认 info，逐条诊断在 debug 级）
 - 关键日志标记：
   - `[worker] 创建 worker` / `[worker] 配置变更：退役旧 worker` — worker 生命周期（WorkerRegistry）
   - `[reconcile] agent=...` — 启动对账（补归档/补压缩）
@@ -306,7 +307,7 @@ Agent 类型在 `packages/shared/src/index.ts`（`AgentConfig`）。新增字段
 2. 在 `apps/web/components/agent-edit/*.vue`（编辑器为 `AgentEditor.vue`）中添加对应 UI
 3. 更新测试
 
-> 例外：引擎侧消费的高级字段可不加 UI——`compressionModel` / `topicDetectionWindowMinutes` / `topicMessageThreshold` / `semanticSearchEnabled` / `semanticTopK` / `semanticMinScore` 目前仅在装配层 `services/engine/src/plugins/agents/index.ts` 逐项透传（判空，同 `maxContextTokens` 模式；`bootstrap.ts` 是薄组合根，不做字段映射），经 REST 直接写入 agent.json 生效。改 shared 后记得 `pnpm --filter @cloudmind/shared build`（engine/web 引用的是 dist）。
+> 例外：引擎侧消费的高级字段可不加 UI——`compressionModel` / `topicDetectionWindowMinutes` / `topicMessageThreshold` / `semanticSearchEnabled` / `semanticTopK` / `semanticMinScore` / `topicBoundaryModel` / `twoPassCompression` / `trustAllTools` 目前仅在装配层 `services/engine/src/plugins/agents/index.ts` 逐项透传（判空，同 `maxContextTokens` 模式；`bootstrap.ts` 是薄组合根，不做字段映射），经 REST 直接写入 agent.json 生效。`subagentNotify` 例外：它不经装配层透传，由 `services/engine/src/subagent/notify.ts` 读 agent 配置决定是否注入终态通知。改 shared 后记得 `pnpm --filter @cloudmind/shared build`（engine/web 引用的是 dist）。
 
 ### 5.3 ContextPipeline 与话题压缩
 
@@ -469,6 +470,7 @@ ls tests/e2e/*.spec.ts | wc -l
 - `services/engine/tests/mind/` — SOUL/MIND 加载、检索、经验沉淀
 - `services/engine/tests/tools/` — 内置工具 + MCP + 外部工具命名
 - `services/engine/tests/config/` — 配置与加密
+- `services/engine/tests/compute/` — 上下文窗口 W 查找链 / 用量记账
 - `services/engine/tests/scheduler/` — 定时任务与错误节流
 - `services/engine/tests/blueprint/` — 蓝图工作流
 - `services/engine/tests/conductor/` — 群聊编排
@@ -511,7 +513,7 @@ npx playwright install chromium      # 只装 chromium 即可
 ### 6.2 测试惯例增补（2026-08-11）
 
 - **行为级断言优于存在性断言**（598a1a1 复审确立）：断言状态机/输出行为，不断言「某函数被调用过」。范式见 `services/engine/tests/handoff/arbitration.test.ts:1-8`——V1–V5 仲裁场景驱动真实 manager/loop/registry，断言最终状态与事件序列。
-- **同模式横向扫描义务**：修一类缺陷时 grep 同模式的其他文件一并排查。教训：2db9f4c A3 给 `handoff-state.json` 加了损坏隔离（`services/engine/src/handoff/state.ts` 的加载路径），同模式的 `topic-state.json` 漏网——它经 `DocumentStore.readJson` 读取，JSON 损坏直接上抛（`services/engine/src/plugins/memory/document-store.ts` 的 `readJson`、`services/engine/src/memory/topic/state.ts` 的 `loadTopicState`），已入路线图二期欠账。
+- **同模式横向扫描义务**：修一类缺陷时 grep 同模式的其他文件一并排查。教训：2db9f4c A3 给 `handoff-state.json` 加了损坏隔离（`services/engine/src/handoff/state.ts` 的加载路径），同模式的 `topic-state.json` 曾漏网。**已修复（D1）**：`services/engine/src/memory/topic/state.ts` 的 `loadTopicState` 对真损坏做 `.corrupt-*` 备份隔离后以空态启动并 warn（不覆盖损坏数据），高版本文件按 `versioning.ts` 契约原样上抛。
 - **turbo 偶发 flaky 复跑即绿不算失败**：全量测试偶发 tinypool `ERR_IPC_CHANNEL_CLOSED` 中止，复跑即绿，属基础设施性不稳定（`docs/legacy/reviews/2026-07-27-p2-阶段review.md:153,193`）；复跑仍红才按真失败排查。
 
 ---
@@ -525,7 +527,7 @@ npx playwright install chromium      # 只装 chromium 即可
 - [ ] `pnpm test` 通过
 - [ ] `pnpm check:test-count` 通过（改了测试且在 `STATUS.md` 更新数字后；门禁读 `pnpm test` 写出的报告）
 - [ ] `pnpm build` 通过
-- [ ] 新增/修改代码覆盖率达到项目目标（核心模块 ≥ 70%）
+- [ ] 新增/修改代码达到项目质量目标（核心模块 ≥ 70%——**目标值，无门禁断言**：`services/engine/vitest.config.ts` 的 coverage 块未配置 `thresholds`，不可机械复核）
 - [ ] `/health` 返回 200
 - [ ] `/docs` 能正常显示 Swagger UI
 - [ ] Agent 列表 API 返回数据

@@ -12,10 +12,11 @@ superseded_by: null
 # CloudMind Zome Engine API
 
 > 本文是 §2 设计合同；原则与不变量见 `DESIGN.md`，当前数字见 `STATUS.md`，历史版本见 `docs/legacy/`。
+> 2026-11-10 对账修正：Swagger 访问口径、chat/topics 分页 clamp、maxRetries REST 边界、`§Compute` 引用、remember 动态工具限制、Provider 退役范围与 embedder/image 热更口径、stale 语义与 load_tool LRU 口径、Engine 首现写法。
 
 > 版本：2026-11-10 对账 | 覆盖全部 REST 端点 + WebSocket 帧 | 实现见 `services/engine/src/api/routes/`、`services/engine/src/api/ws/`
 
-Engine 默认监听 `http://127.0.0.1:8848`（可用 `PORT` 环境变量修改）。所有端点**无前缀**（直接挂在根路径下）。
+Engine（引擎）默认监听 `http://127.0.0.1:8848`（可用 `PORT` 环境变量修改）。所有端点**无前缀**（直接挂在根路径下）。
 
 ## 鉴权
 
@@ -34,7 +35,7 @@ Engine 默认监听 `http://127.0.0.1:8848`（可用 `PORT` 环境变量修改�
 http://127.0.0.1:8848/docs
 ```
 
-Swagger UI 包含所有 REST 端点的摘要、标签和参数说明，可用于在线调试。
+Swagger UI 端点本身受全局 Bearer 保护（浏览器直开 401，见上「鉴权」），需用带 token 的 HTTP 客户端访问；schema 覆盖各路由已声明的摘要、标签与查询参数。
 
 ## 主要端点
 
@@ -68,8 +69,8 @@ Swagger UI 包含所有 REST 端点的摘要、标签和参数说明，可用于
 | `twoPassCompression` | boolean | false | 双程压缩开关：开启后压缩先产草稿再修订（第二程失败回退草稿，永不更差）；缺省关（灰度） |
 | `subagentNotify` | boolean | true | subagent 任务终态（completed/failed）向 owner 注入 `[系统通知]` 感知回合；notified 幂等只发一次 |
 
-> `persona`（必填，string）是编辑器「人设」页写入的人格侧写，注入 L1：SOUL.md 仍是默认模板时 persona **取代**模板，SOUL.md 已自定义时作为「# 人设补充」段追加（合成规则见 §4《ContextPipeline 分层与降级》§8.3「L1 人格层合成」）。
-> 算力与生图相关字段（`providerId` / `modelId` / `fallbackProviderIds` / `embedderProviderId` / `embedderModelId` / `imageProviderId` / `imageModelId` / `temperature` / `topP`）见 §Compute 与 §16《配置系统与数据目录（config.json / Provider 装配 / DATA_DIR）》§2。
+> `persona`（必填，string）是编辑器「人设」页写入的人格侧写，注入 L1：SOUL.md 仍是默认模板时 persona **取代**模板，SOUL.md 已自定义时作为「# 人设补充」段追加（合成规则见 §4《ContextPipeline 分层与降级》§9.3「L1 人格层合成」）。
+> 算力与生图相关字段（`providerId` / `modelId` / `fallbackProviderIds` / `embedderProviderId` / `embedderModelId` / `imageProviderId` / `imageModelId` / `temperature` / `topP`）见本文「Compute」节与 §16《配置系统与数据目录（config.json / Provider 装配 / DATA_DIR）》§2。
 > 非法取值由引擎归一并 warn：`topicMessageThreshold < 4` clamp 到 4；`semanticTopK < 1` 重置为默认值 10。ID 仅允许 `[a-zA-Z0-9_-]{1,64}`。
 
 ### Files（agent 工作区文件，只读）
@@ -82,7 +83,7 @@ Swagger UI 包含所有 REST 端点的摘要、标签和参数说明，可用于
 
 ### Tool Blurbs（blurb 管理 v3）
 
-动态工具与 Skill 的目录简介（blurb）管理面；全局 Bearer 鉴权同口径。status 四态：`llm`（策展命中）/ `user`（用户编辑，**全链路永不被自动覆盖**，含描述哈希变）/ `missing`（无条目=待生成）/ `stale`（llm 条目但描述哈希已变，运行时仍可用）。
+动态工具与 Skill 的目录简介（blurb）管理面；全局 Bearer 鉴权同口径。status 四态：`llm`（策展命中）/ `user`（用户编辑，**全链路永不被自动覆盖**，含描述哈希变）/ `missing`（无条目=待生成）/ `stale`（llm 条目但描述哈希已变）——管理面照常展示 stale 条目并标 stale；L1 侧在 worker 下次装配时自动重生成，失败回落机械版 blurb（不会直接使用 stale 条目）。
 
 - `GET /agents/:id/tool-catalog` — 三清单：`dynamic`（name/blurb/source/status）、`skills`（name/authorLine/overrideBlurb?/source/status，`skill:<name>` 命名空间）、`builtin`（name/blurb，恒 `status:"core"` 只读无管理面）。非法 id **400**；agent 不存在 **404**。
 - `POST /agents/:id/tool-blurbs/regenerate` — 手动重生成。body `{ names?: string[] }`（限定名或 `skill:<name>`，≤64；缺省 = 本 agent 全部 missing/stale 件；user 条目跳过）。返回 `{ generated, failed, skipped }`——`skipped` = user 跳过件；非本 agent 名录的指定 name 进 `failed`；概括缺件进 `failed` 不落盘。走 agent 自己的 provider 链，落 llm_calls 账。错误码同 GET。
@@ -90,7 +91,7 @@ Swagger UI 包含所有 REST 端点的摘要、标签和参数说明，可用于
 
 ### Chat
 
-- `GET /chat/:agentId/messages?sessionId=xxx&limit=xxx&before=xxx` — 获取用户可见完整历史（`sessionId` 必填）：热存储与话题压缩归档合并、按时间序返回；`before` 为消息 id 游标，支持跨归档/热存储边界翻页。话题压缩只收她的上下文，聊天记录不因压缩消失
+- `GET /chat/:agentId/messages?sessionId=xxx&limit=xxx&before=xxx` — 获取用户可见完整历史（`sessionId` 必填）：热存储与话题压缩归档合并、按时间序返回；`before` 为消息 id 游标，支持跨归档/热存储边界翻页（limit clamp 缺省 100、上限 500，非法值回落缺省）。话题压缩只收她的上下文，聊天记录不因压缩消失
 - WebSocket `GET /ws/:agentId?sessionId=xxx` — 与单个 Agent 实时对话（sessionId 缺省 `default`）
 
 ### Sessions（群聊）
@@ -107,8 +108,8 @@ Swagger UI 包含所有 REST 端点的摘要、标签和参数说明，可用于
 
 - `GET /compute/providers` — 列出 Provider
 - `POST /compute/providers` — 创建 Provider（`models` 数组逐型号走白名单校验；**重复 id 返回 409**）
-- `PUT /compute/providers/:id` — 更新 Provider（改 baseUrl/apiKey/apiMode/超时后，引用它的 worker 会被退役重建，下一次调用即生效）
-- `DELETE /compute/providers/:id` — 删除 Provider（引用它的 worker 一并退役；删除后相关 agent 报"Provider 不存在"明确错误，不会回落旧快照）
+- `PUT /compute/providers/:id` — 更新 Provider（改 baseUrl/apiKey/apiMode/超时后，引用它的**主算力链 / fallback 链** worker 会被退役重建，下一次调用即生效）
+- `DELETE /compute/providers/:id` — 删除 Provider（引用它的**主算力链 / fallback 链** worker 一并退役；主链删除后相关 agent 报"Provider 不存在"明确错误，不会回落旧快照。`embedderProviderId` / `imageProviderId` 引用不触发退役：配置变更下次 worker 重建生效；删除后嵌入静默降 Mock、生图报未配置）
 - `POST /compute/providers/:id/test` — 测试 Provider 连接
 - `GET /compute/usage` — 获取用量统计。实时扫描 `DATA_DIR/agents/*/llm_calls.jsonl`（逐行流式读，无 100MB 上限；不缓存）。响应骨架 `{ dates, tokens, byAgent }`：`dates: [{ date, promptTokens, completionTokens, calls, errorCalls }]`（`date` 为本地时区 `YYYY-MM-DD`）、`tokens: [{ provider, providerId?, model, promptTokens, completionTokens, calls }]`（聚合键为 `providerId ?? provider` + model；`providerId` 仅新记录携带，缺省 provider 记 `"unknown"`）、`byAgent: [{ agentId, promptTokens, completionTokens, calls }]`。仅统计 token 用量，不折算费用；token 为 0 的历史记录照常计入调用数
 - `POST /compute/providers/:id/models` — 为 Provider 添加模型（字段同 `buildModelFromBody` 白名单校验；型号 id 已存在返回 409）
@@ -128,7 +129,7 @@ Swagger UI 包含所有 REST 端点的摘要、标签和参数说明，可用于
 | `apiKey` | string | — | 落盘 AES-256-GCM 加密，API 返回脱敏为 `"***"` |
 | `models` | ModelInfo[] | `[]` | 模型列表 |
 | `requestTimeout` | number | 180000（空闲语义） | **流空闲超时**（ms）：发出请求即开始计时，每收到一个 SSE 数据块重置，连续静默超过阈值才中断；REST 传入须为 `1–600000` 的整数（`0` 会被 400 拒绝）；要关闭空闲超时，需不配本字段并把环境变量 `CLOUDMIND_STREAM_IDLE_TIMEOUT_MS` 设为 `0`；不配本字段时缺省 180000（亦可由该环境变量覆盖）。三协议统一（chat / responses / anthropic）；chat 的 OpenAI SDK `timeout` 固定 30 分钟硬兜底，仅防「数据一直来但永不结束」。超时错误判**不可重试**（流可能已产出内容，重试会重复输出）。2026-11-01 P1 前的语义为总时长且未配置时不设超时 |
-| `maxRetries` | number | 2 | 同一 Provider 失败重试次数（resilient 层） |
+| `maxRetries` | number | 2 | 同一 Provider 失败重试次数（resilient 层）；REST 传入须为 `1–10` 的整数，越界/0/小数 400 |
 | `apiMode` | `"responses" \| "anthropic" \| "chat_completions"` | `chat_completions` | 协议族选择（2026-08-08）：responses 与 anthropic 为主路，chat 为兼容层；POST/PUT 校验三值，非法值 400 |
 
 **型号字段（`ModelInfo`，POST/PUT 模型与 POST Provider 的 `models` 数组同口径校验）**：
@@ -162,7 +163,7 @@ Swagger UI 包含所有 REST 端点的摘要、标签和参数说明，可用于
 ### Config
 
 - `GET /config` — 获取系统设置（凭据脱敏为 `"***"`）
-- `PUT /config` — 更新系统设置（`memory` / `tavilyApiKey` / `sidecarAutoStart` / `watchdog`，逐字段合并，缺席保持原值）。看护参数传**顶层** `watchdog`：`{ enabled?, stallThresholdMs?, scanIntervalMs?, semanticReview?: { enabled?, afterMs?, cooldownMs? } }`（全部可选，缺席按缺省——enabled 缺省为 true、停滞阈值 600s、扫描周期 30s；**`semanticReview.enabled` 缺省为 false**，它会调用模型、属于显式开启的增强）。`semanticReview` 单独一层**嵌套合并**：只传 `enabled` 不会把已配的 `cooldownMs` 打回缺省。接口只校验形状（对象/布尔/数字），取值范围由插件归一——非法值回缺省而非关闭看护，故 `PUT` 回显原始值、`GET /system/watchdog` 才是生效值。调参见 [`看门狗调参.md`](../status/看门狗调参.md)，语义见 [`design/watchdog.md`](05-watchdog.md) §4.4–§4.5）
+- `PUT /config` — 更新系统设置（`memory` / `tavilyApiKey` / `sidecarAutoStart` / `watchdog`，逐字段合并，缺席保持原值）。看护参数传**顶层** `watchdog`：`{ enabled?, stallThresholdMs?, scanIntervalMs?, semanticReview?: { enabled?, afterMs?, cooldownMs? } }`（全部可选，缺席按缺省——enabled 缺省为 true、停滞阈值 600s、扫描周期 30s；**`semanticReview.enabled` 缺省为 false**，它会调用模型、属于显式开启的增强）。`semanticReview` 单独一层**嵌套合并**：只传 `enabled` 不会把已配的 `cooldownMs` 打回缺省。接口只校验形状（对象/布尔/数字），取值范围由插件归一——非法值回缺省而非关闭看护，故 `PUT` 回显原始值、`GET /system/watchdog` 才是生效值。调参见 [`看门狗调参.md`](../status/看门狗调参.md)，语义见 [`05-watchdog.md`](05-watchdog.md) §4.4–§4.5）
 - `GET /config/tools` — 列出内置工具
 
 ### 内置工具（agent 白名单授权）
@@ -175,12 +176,12 @@ Swagger UI 包含所有 REST 端点的摘要、标签和参数说明，可用于
 - `skill` — 按名取技能规程正文（免审批）
 - `web_search` — Tavily 联网搜索（需人工审批，可本会话免问）
 - `generate_image` — 生图（需人工审批，可本会话免问）：型号链 `imageProviderId`/`imageModelId` 配置 → 工具参数 `model` 临时覆盖 → 缺省回落 dall-e-3；provider 返回 url 下载落盘 `files/images/`（15s 超时 / 20MB 上限 / png·jpeg·webp·gif 白名单），返回 data 直接写盘；下载失败回退 `persisted:false + sourceUrl`；未配置 imageProviderId 的 agent 调用返回配置指引错误
-- `load_tool` — 按需工具取回（免审批）：按限定名取回 `mcp__`/`ext__` 动态工具的完整描述 + parameters JSON Schema 并注入后续步骤（session 粘性 LRU 16 取回序）；原子 fail-closed——未知名返错误+可用名录、内置名返「已常驻无需取回」，任一非法整体不生效
+- `load_tool` — 按需工具取回（免审批）：按限定名取回 `mcp__`/`ext__` 动态工具的完整描述 + parameters JSON Schema 并注入后续步骤（worker 级（同 agent 跨会话共享）粘性 LRU 16，取回序：MRU 在前、执行不刷新）；原子 fail-closed——未知名返错误+可用名录、内置名返「已常驻无需取回」，任一非法整体不生效
 - `send_private_message` — Intermind 人形间私信（免审批、审计留痕；傀儡不可用）
 - `read_private_messages` — Intermind 读全文（免审批；傀儡不可用）
 - `recall` — 回忆工具（上阁楼）：`action=topics` 浏览压缩档目录、`action=read` 按 `topicId`/`query` 取归档原文（分页 + 翻页指引，单条/总输出截断护栏；免审批、需白名单授权、傀儡硬禁；普通归档原文不经 L4 自动注入，`importance=high` 话题原文例外（2026-11-04 起经 highKept 从归档回读注入））
 
-> **不可「本会话免问」的工具共五件**（`NO_REMEMBER_TOOLS`，`packages/shared/src/constants.ts`）：`write_file` / `edit_file` / `run_command` / `dispatch_subagent` / `dispatch_subagent_batch`。这是全篇唯一维护点——`bash`、`web_search`、`generate_image` 等不在此列，可按会话放行；`tool.approval` 帧的 `remember` 语义与此同口径。
+> **不可「本会话免问」的工具共五件**（`NO_REMEMBER_TOOLS`，`packages/shared/src/constants.ts`）：`write_file` / `edit_file` / `run_command` / `dispatch_subagent` / `dispatch_subagent_batch`。这是全篇唯一维护点——`bash`、`web_search`、`generate_image` 等不在此列，可按会话放行；`tool.approval` 帧的 `remember` 语义与此同口径。动态工具另有命名空间限制：`mcp__` 前缀默认禁 remember（server 配置 `toolOverrides.allowRemember === true` 可放行）、`ext__` 前缀一律禁，见 §14 §3 与 §3 §5.7。
 
 ### Blueprints
 
@@ -235,7 +236,7 @@ Swagger UI 包含所有 REST 端点的摘要、标签和参数说明，可用于
 
 ### Topics（压缩档审计，2026-08-19 Phase 4）
 
-- `GET /agents/:id/topics?limit=xxx&offset=xxx` — 压缩档列表（`compressedAt` 倒序；每条含 topicId/label/importance/sourceId/sourceName/compressedAt/msgCount；损坏档跳过、高版本档 500）
+- `GET /agents/:id/topics?limit=xxx&offset=xxx` — 压缩档列表（`compressedAt` 倒序；每条含 topicId/label/importance/sourceId/sourceName/compressedAt/msgCount；损坏档跳过、高版本档 500；limit clamp 缺省 100、上限 500、非法值回落缺省，offset 非法回落 undefined）
 - `GET /agents/:id/topics/:topicId` — 单档全文（frontmatter 各字段 + summary + keyPoints + msgIds；档不存在 404）
 - `POST /agents/:id/topics/:topicId/restore` — 恢复即删档：该档消息从归档写回热存储（已在热存储的 id 跳过、归档缺行计数 missing、全缺 409 不动档），随后删除压缩档并重新索引原文向量（恢复后原文回 L3/L4、L5 不再注入该摘要）；返回 `{ restored, missing }`；重复 restore 404
 
