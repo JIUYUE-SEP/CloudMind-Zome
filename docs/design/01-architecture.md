@@ -13,6 +13,7 @@ superseded_by: null
 
 > 本文是 §1 设计合同；总览与不变量见 [DESIGN.md](../../DESIGN.md)，当前数字见 `STATUS.md`，历史见 `docs/legacy/`。
 > 2026-11-10 对账修正：已知限制分页口径（sessions 用 before 游标）、功能表补后台看护/换班移交/外部插件、关停双超时、bootstrap 行数与 plugins 目录口径、层间边界代理特例、新增两条已知限制（话题单桶 / Provider 退役范围）、Engine 首现写法。
+> 2026-11-10 代码审计回填：Provider 退役范围的已知限制补「嵌入 provider 查无时回退 Mock → 该 worker 不建索引器、语义检索整体静默关闭（不污染索引）」。
 
 > 版本：2.8 | 日期：2026-11-10 | 分支：main
 > 本文是设计的**总览与入口**：项目定位、技术栈、后端分层、启动链、机制索引、能力边界，描述代码的**当前状态**。机制细则按机制拆到 §4–§17，每份是那份机制的单一事实源——本文不复述，只索引。
@@ -196,7 +197,7 @@ Windows 上 `taskkill /F` 强杀不触发本 handler——那条路径的重启�
 | HNSW 索引 | 全量驻留内存 + 增量持久化（P0-5 增量插入/启动 compaction；M14 归档 tombstone 删除；M47 运行期 compaction；P1-5 驻留估算监控） | 无驻留上限，根治触发条件见 §13《记忆存储与向量索引》§5 |
 | run_command 无沙箱 | 依赖人工审批兜底（不可免问，每次必批） | 审批误放行即任意执行 |
 | 话题跟踪 | per-agent 单桶（不分会话）：跨场景消息可进同一话题段，L5 摘要可能串味（见 NEXT_STEPS K2 / §4 §9.4） | 话题边界按 agent 而非会话判定 |
-| Provider 热更/删除 | 只退役主算力链与 fallback 链 worker；`embedderProviderId` / `imageProviderId` 引用不退役（配置变更下次 worker 重建生效；删除后嵌入静默降 Mock、生图报未配置） | 嵌入/生图 provider 改配不即时生效 |
+| Provider 热更/删除 | 只退役主算力链与 fallback 链 worker；`embedderProviderId` / `imageProviderId` 引用不退役（配置变更下次 worker 重建生效；删除后嵌入 provider 查无时回退 `MockEmbedderProvider`——该 worker 不建 `MemoryIndexer`，语义检索整体静默关闭、不污染索引；生图报未配置） | 嵌入/生图 provider 改配不即时生效 |
 
 > 本表是跨机制的能力边界，唯一维护点在本文；§17《错误处理、安全模型与已知限制》只补记与错误处理/安全直接相关的机制细节，不重复此表。
 

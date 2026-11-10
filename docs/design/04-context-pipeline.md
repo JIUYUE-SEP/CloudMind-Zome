@@ -13,6 +13,7 @@ superseded_by: null
 
 > 本文是 §4 设计合同；原则与不变量见 `DESIGN.md`，当前数字见 `STATUS.md`，历史版本见 `docs/legacy/`。
 > 2026-11-10 对账修正：§三 接口块标为设计期草案并按实现回填（assemble 返回 `AssembleResult`、`AssembleInput` 六字段、检测/压缩改指真实函数）；§九 补压缩队列退避重试/摘要注入检测降级/话题单桶限制（§9.4）、M4 合计阀与 H2 预算热更（§9.1）、去重上限（Phase 5）；Phase 7 补落盘过滤与 `mind-failed.jsonl`；删实施记录实测例数与可漂移验收数字；重复的「五、」章节顺延（现行实现口径补记改为 §九）；`code:` 扩到话题压缩/对账/MIND 五条。
+> 2026-11-10 代码审计回填：L3 实为「最近 20 条」入队窗口（ws/scheduler 口径），据此修正 `AssembleInput.history` 注释与 §9.2 档位说明（keep-15 生产不可达）；窗口是否放大列入 NEXT_STEPS 待决。
 
 > 版本：v2 | 日期：2026-07-17（2026-07-22 更新状态） | 作者：维克托（为 TS 重写整理）
 > 参考：Python 遗留实现（commit f390431^ 之前）、grok-build compaction 设计
@@ -157,7 +158,7 @@ export interface ContextPipelineConfig {
 
 export interface AssembleInput {
   agentId: string;
-  history: ChatMessage[];           // 当前会话完整历史（L3）
+  history: ChatMessage[];           // 当前会话最近 20 条（L3 入队窗口，见 §9.2；续跑窗口见 §12）
   mindContext: string;              // L1 人格文件内容
   tools: ToolSchema[];              // L6 工具定义
   // L2 @提及层已于 2026-08-18 删除，原 mentionDesc 字段随之移除
@@ -571,7 +572,7 @@ frontmatter 支持来源追溯（source）、时间衰减（created）、置信�
 | 层级 | 内容 | 降级策略 |
 |------|------|----------|
 | L1 | 人格系统提示（SOUL.md + 人设 persona + 安全准则 + 技能纪律与技能目录——目录仅名字+一句话，正文经 `skill` 工具按需取回；另有「# 按需工具」目录段，见 §7《动态工具按需目录》、§8《动态工具 blurb LLM 策展》；无动态工具不渲染） | 不降级 |
-| L3 | Hot Context（当前会话近期消息） | keep-15 → keep-10 → keep-5 截断 |
+| L3 | Hot Context（当前会话近期消息；生产入队窗口 20 条） | 可达档位 keep-10 → keep-5（keep-15 需 >20 条输入，生产不可达；是否放大窗口待定，见 2026-11-10 代码审计 C1-02） |
 | L4 | 语义检索结果（`SemanticMemory[]`，score 降序；经 recall 自然化为伪装 user 历史消息） | keep-10 → 5 → 3 → 丢弃（保留高相关） |
 | L5 | 话题摘要（最近压缩档，时间倒序；同经 recall 自然化） | drop-oldest 逐条丢弃最旧 |
 | L6-core | 核心工具描述（内置 15 工具含 dispatch 系，2026-08-26 分流封口） | 不降级 |

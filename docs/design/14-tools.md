@@ -13,6 +13,7 @@ superseded_by: null
 
 > 本文是 §14 设计合同；总览与不变量见 [DESIGN.md](../../DESIGN.md)，当前数字见 `STATUS.md`，历史见 `docs/legacy/`。
 > 2026-11-10 对账修正：§7 补 MCP 启动期退避重试、MCP 绕过 agent 白名单特例与 task/list 已知限制；§1 `bash` 审批列补"可本会话免问"、五件清单改指 §2 唯一维护点；§2 标注 timeoutMs 声明唯一维护点；`code:` 归属补 `client-manager.ts`。
+> 2026-11-10 代码审计回填：`dispatch_subagent_batch` 的 `timeoutMs` 是计划时长而非硬上限（无总时限/clamp，429 续跑可延长），已登记为已知限制。
 
 > 拆自 §1《系统总览与启动链》原 §4.6（工具系统，2026-11-10 按机制拆分；内容不删减，只重写节内编号与跨文档引用）。
 > 一句话边界：本文管「有哪些工具、谁能用、要不要批、能跑多久」；动态工具的目录化与 blurb 见 §7《动态工具按需目录》、§8《动态工具 blurb LLM 策展》、§9《blurb 管理面 v3》，审批帧怎么走 WS 见 §15《通信协议（WebSocket / 群聊路由）》，写路径的安全判定见 §17《错误处理、安全模型与已知限制》。
@@ -41,7 +42,7 @@ superseded_by: null
 
 ## 2. 工具执行上限声明（`Tool.timeoutMs`，P3）
 
-可选字段，工具自报单次执行的最长阻塞时长，只影响看护判定、不产生实际中断（真正的超时由工具自己实现）。看门狗在工具执行期间按 `max(停滞阈值, timeoutMs + 60s 宽限)` 放宽——不声明的话，`run_command` 跑满 600s（它自己的合法上限）会被当成卡死杀掉。已声明：`bash` 30s、`run_command` 600s、`web_search` 10s、`dispatch_subagent` / `_batch` 前台上限 300s、MCP 包装按 server 的 `callTimeoutMs`（或协议缺省）。`generate_image` 已声明 120s（`IMAGE_GENERATE_TIMEOUT_MS`，provider 层 timeout 与 maxRetries=0 共用；2026-11-05 审计 P1-6）。本文是该声明清单的**唯一维护点**；看护消费口径（阈值放宽公式）见 §5《后台看护（心跳 + 语义审查）》§4.4。
+可选字段，工具自报单次执行的最长阻塞时长，只影响看护判定、不产生实际中断（真正的超时由工具自己实现）。看门狗在工具执行期间按 `max(停滞阈值, timeoutMs + 60s 宽限)` 放宽——不声明的话，`run_command` 跑满 600s（它自己的合法上限）会被当成卡死杀掉。已声明：`bash` 30s、`run_command` 600s、`web_search` 10s、`dispatch_subagent` / `_batch` 前台上限 300s、MCP 包装按 server 的 `callTimeoutMs`（或协议缺省）。`generate_image` 已声明 120s（`IMAGE_GENERATE_TIMEOUT_MS`，provider 层 timeout 与 maxRetries=0 共用；2026-11-05 审计 P1-6）。本文是该声明清单的**唯一维护点**；看护消费口径（阈值放宽公式）见 §5《后台看护（心跳 + 语义审查）》§4.4。**已知限制**：`dispatch_subagent_batch` 的 300s 是「前台计划时长」而非硬上限——工具自身无总时限、`timeoutMs` 参数无 `.max()`，并发封顶/429 续跑可让实际阻塞远超 300s（2026-11-10 代码审计 C3-02，待修）。
 
 ## 3. 工具审批
 
