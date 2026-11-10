@@ -1,6 +1,6 @@
 # 部署指南
 
-> 日期：2026-11-05 对账 | 产品形态：纯 Web 应用（engine + Nuxt 前端）。桌面端（Tauri）已于 2026-08-19 移除
+> 日期：2026-11-10 对账 | 产品形态：纯 Web 应用（engine + Nuxt 前端）。桌面端（Tauri）已于 2026-08-19 移除
 > （git 历史可回溯）；sidecar 保留为可选性能组件（向量记忆）。
 
 ## Web 模式（唯一形态）
@@ -17,7 +17,7 @@
 pnpm install
 
 # 2. 构建 engine 和 web
-pnpm --filter @cloudmind/engine --filter @cloudmind/web build
+pnpm build   # turbo 拓扑：shared → engine → web（勿用 --filter 跳过 shared）
 
 # 3. 运行
 pnpm --filter @cloudmind/engine start    # node dist/src/bootstrap.js

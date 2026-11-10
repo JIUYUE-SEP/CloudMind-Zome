@@ -2,7 +2,7 @@
 
 ## 问题与假设
 
-- **问题**：MindCloud-Zome 路线图规划接入 MCP。官方 TypeScript SDK 能否在 engine（Node + Fastify）场景下完成「连接 server → 列工具 → 调用工具」全链路？MCP tool 的 schema/annotations 能否映射到 engine 现有的 Tool 接口与审批模型？
+- **问题**：CloudMind-Zome 路线图规划接入 MCP。官方 TypeScript SDK 能否在 engine（Node + Fastify）场景下完成「连接 server → 列工具 → 调用工具」全链路？MCP tool 的 schema/annotations 能否映射到 engine 现有的 Tool 接口与审批模型？
 - **假设**：① stdio 方式可稳定 spawn 本地 MCP server；② `inputSchema`（JSON Schema）可转换到 engine 的 zod `parameters`；③ `ToolAnnotations` 足够支撑 engine 的「只读免审批 / 写类需 WS 人工审批」策略。
 - **目录约束**：所有产出在 `spikes/001-mcp-integration/` 内，独立成包（自带 `pnpm-workspace.yaml` 隔断 workspace 根），不改 engine 主代码。
 

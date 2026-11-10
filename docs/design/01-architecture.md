@@ -13,9 +13,9 @@ superseded_by: null
 
 > 本文是 §1 设计合同；原则与不变量见 `DESIGN.md`，当前数字见 `STATUS.md`，历史版本见 `docs/legacy/`。
 
-> 版本：2.6 | 日期：2026-11-05 | 分支：main
+> 版本：2.7 | 日期：2026-11-10 | 分支：main
 > 本文档是唯一的架构真相源，描述代码的**当前状态**。
-> 2.6 变更（2026-11-05 文档对账）：turn.end `aborted.reason` 收口为代码实际可达的 `user` / `watchdog` / `stalled`（`timeout` / `shutdown` 登记未实现）；内置工具表补齐 generate_image / load_tool；Provider 装配、数据目录与 §8 路径校验按当前实现校正；source 行号校订。
+> 2.7 变更（2026-11-10 文档体系迁移）：turn.end `aborted.reason` 五值均可产出（`user` / `watchdog` / `stalled` / `timeout` 计划步骤硬超时 / `shutdown` 优雅关停；2026-11-05 审计 P1-7 补齐）；内置工具表补齐 generate_image / load_tool；Provider 装配、数据目录与 §8 路径校验按当前实现校正；source 行号校订。
 > 2.5 变更（2026-11-01 看门狗 P3）：插件数 22 → 23（新增 `plugins/watchdog`，可整体摘除）；bootstrap 166 → 178 行；工具接口新增可选 `timeoutMs` 执行上限声明；新增 `GET /system/watchdog` 与 `settings.watchdog` 运行期参数。
 > 2.4 变更（2026-11-01 文档对账）：内置工具数 13 → 15（generate_image / load_tool 已落地，从「未实现」表移除）；上下文层表述对齐 L2 已删事实；WS 帧补齐 turn.end / handoff.update；bootstrap 行数与插件口径校正；§9 表格行错位归位。
 
@@ -23,7 +23,7 @@ superseded_by: null
 
 ## 1. 项目定位
 
-CloudMind-Zome 是一个**单用户本地 Web 应用**（engine + Nuxt 前端），核心定位是"多 Agent 协作平台"。
+CloudMind-Zome 是一个**单用户本地 Web 应用**（engine + Nuxt 前端），核心定位是"数字生命 / 人形栖息地"（多 Agent 协作是能力，不是产品定位）。
 
 - **单用户**：无登录/注册流程，所有数据本地存储
 - **本地优先**：运行时数据默认落在 `~/.cloudmind-zome`（sidecar 若运行会解析统一数据目录并在其启动 engine 时注入；旧默认目录数据由 sidecar 启动时一次性迁移）。均可用 `CLOUDMIND_DATA_DIR` 覆盖（详见 §6.3）
@@ -315,7 +315,7 @@ MIND.md 经验自动沉淀（Phase 7）：话题压缩落档时，同一次压�
 | `recall` | `builtin/recall.ts` | 否（只读） | 回忆工具（上阁楼）：topics 浏览压缩档目录（label/起止时间/msgCount，时间倒序分页）+ read 按 topicId/关键词取归档原文（带时间戳，分页 + 翻页指引）；单条/总输出截断护栏；免审批、需白名单授权；傀儡硬禁（傀儡无记忆）；L4 排除语义不受影响 |
 | `load_tool` | `builtin/load_tool.ts` | 否（只读元数据） | 按需工具目录取回入口：把 `mcp__`/`ext__` 动态工具的完整说明与参数 schema 注入本会话后续步骤（loaded set LRU 16）；未知名/内置名 fail-closed，任一非法整体不写 loaded set |
 
-**工具执行上限声明（`Tool.timeoutMs`，P3）**：可选字段，工具自报单次执行的最长阻塞时长，只影响看护判定、不产生实际中断（真正的超时由工具自己实现）。看门狗在工具执行期间按 `max(停滞阈值, timeoutMs + 60s 宽限)` 放宽——不声明的话，`run_command` 跑满 600s（它自己的合法上限）会被当成卡死杀掉。已声明：`bash` 30s、`run_command` 600s、`web_search` 10s、`dispatch_subagent` / `_batch` 前台上限 300s、MCP 包装按 server 的 `callTimeoutMs`（或协议缺省）。`generate_image` 刻意不声明——它的生成请求本身没有超时，正是看护该抓到的那类。
+**工具执行上限声明（`Tool.timeoutMs`，P3）**：可选字段，工具自报单次执行的最长阻塞时长，只影响看护判定、不产生实际中断（真正的超时由工具自己实现）。看门狗在工具执行期间按 `max(停滞阈值, timeoutMs + 60s 宽限)` 放宽——不声明的话，`run_command` 跑满 600s（它自己的合法上限）会被当成卡死杀掉。已声明：`bash` 30s、`run_command` 600s、`web_search` 10s、`dispatch_subagent` / `_batch` 前台上限 300s、MCP 包装按 server 的 `callTimeoutMs`（或协议缺省）。`generate_image` 已声明 120s（`IMAGE_GENERATE_TIMEOUT_MS`，provider 层 timeout 与 maxRetries=0 共用；2026-11-05 审计 P1-6）。
 
 **工具审批**：标记 `requiresApproval` 的工具（write_file / edit_file / bash / run_command / dispatch_subagent / dispatch_subagent_batch / web_search / generate_image）执行前需人工审批——交互式 WS 会话中前端弹出 inline 确认（`tool.approval_request` → `tool.approval`，60s 超时视为拒绝，可选"本会话不再询问"）；其中 `run_command` / `write_file` / `edit_file` / `dispatch_subagent` / `dispatch_subagent_batch` 不参与免问（`NO_REMEMBER_TOOLS`，`packages/shared/src/constants.ts`）——裸 shell、写操作与跨 agent 派发"remember 一次 = 放行一切"，一律每次批；`web_search` 不在不可免问名单，可「本会话免问」；无审批通道的调用方（定时任务、蓝图、subagent）一律拒绝。`send_private_message` 是社交动作：免审批、需白名单显式授权、每次写信写 warn 级审计（谁给谁写了什么，内容摘要截 200）。
 
@@ -602,8 +602,8 @@ DATA_DIR/  （独立 dev（pnpm dev 直跑 engine）默认 ~/.cloudmind-zome；
 
 ## 10. 文档维护原则
 
-1. **本文档是唯一的架构真相源**，所有架构描述应在此文档中找到
+1. **本文档是架构机制的合同**（§1）；设计总览与不变量见 `DESIGN.md`，其余设计见 `docs/design/`
 2. **每次重大代码变更后更新本文档**，保持与代码一致
-3. **不记录历史**，只记录当前状态；历史信息通过 git 追溯
-4. **所有引用必须精确到文件**，方便验证
-5. **发现与代码不符的内容立即删除或修正**，不留过时信息
+3. **分区记录**：当前状态写本文与 `docs/design/`；未实施写 `NEXT_STEPS.md`；历史与已移除写 `docs/legacy/`（只增不改）；不混写
+4. **数字不写在这里**：测试数 / 版本 / 门禁状态以 `STATUS.md` 为唯一来源
+6. **发现与代码不符的内容立即删除或修正**，不留过时信息

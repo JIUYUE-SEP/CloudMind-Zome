@@ -13,7 +13,7 @@ superseded_by: null
 
 > 本文是 §3 设计合同；原则与不变量见 `DESIGN.md`，当前数字见 `STATUS.md`，历史版本见 `docs/legacy/`。
 
-> 版本：2.2 | 日期：2026-08-11
+> 版本：2.3 | 日期：2026-11-10
 > 面向开发者的快速上手和调试指南。
 
 ---
@@ -81,7 +81,7 @@ pnpm dev
 | `ZOME_PROTO_PATH` | zome.proto 路径覆盖 | 向上找 `crates/zome-sidecar/proto/zome.proto` |
 | `PROTOC` | protoc 可执行文件路径（`pnpm verify` 的 cargo 构建用） | 回退仓内 `workspace/tools/protoc/bin`，再回退 PATH |
 
-sidecar 进程自身另有：`ZOME_MASTER_KEY`（sidecar 加密密钥，注意与 engine 不是同一套）、`ZOME_NODE_PATH`、`ZOME_ENGINE_ENTRY`。
+sidecar 进程自身另有：`ZOME_NODE_PATH`、`ZOME_ENGINE_ENTRY`（`ZOME_MASTER_KEY` 为历史变量：2026-07-24 随 sidecar 加密面移除，现行无消费方）。
 
 **前端与测试**
 
@@ -159,7 +159,7 @@ CloudMind-Zome/
 │       ├── src/provider/     # LLM / Embedder / ImageGen Provider
 │       ├── src/scheduler/    # 定时任务
 │       ├── src/blueprint/    # 蓝图工作流
-│       ├── src/plan/         # PlanManager（内存态）
+│       ├── src/plan/         # PlanManager（内存 Map + plans.jsonl 持久化，重启 running 回退 pending）
 │       ├── src/subagent/     # Subagent 派发（delegate/puppet）+ 任务持久化 + swarm 调度 + 终态通知
 │       ├── src/skills/       # SKILL.md 加载 + 技能服务（工具化承载）
 │       └── src/sidecar/      # sidecar gRPC 客户端
@@ -181,7 +181,7 @@ pnpm dev
   ├── turborepo 并行/串行调度
   │
   ├── services/engine/src/bootstrap.ts（薄组合根，P9 收官 + 第二阶段）
-  │   ├── 挂载 22 个 Cordis 插件（log/config/llm/tools/skills/memory/mind/
+  │   ├── 挂载 23 个 Cordis 插件（log/config/llm/tools/skills/memory/mind/
   │   │   pipeline/compute/agents/conductor/blueprint/handoff/scheduler/plans/
   │   │   intermind/subagents/perception/invariants/sidecar/http/external）
   │   ├── assertServices 启动断言（缺服务即炸，不带病进运行时）
@@ -406,7 +406,7 @@ pnpm test:coverage
 pnpm bench
 ```
 
-测试规模以 [`docs/status/README.md`](../status/README.md) §一「工程」为唯一维护点（含最近一次实测日期与已知 flaky 记录）。当前为 engine 189 文件 / 1830 用例、web 40 文件 / 309 用例、e2e 8 例。文件数可随时自数，永远不漂：
+测试规模以 [`STATUS.md`](../../STATUS.md)「质量现状」为唯一维护点（含实测日期与已知 flaky 记录），本处不复写数字。文件数可随时自数：
 
 ```bash
 # 默认套件口径：*.smoke.test.ts 不在内（它们起真实 sidecar 二进制，成本高，走 test:sidecar）
@@ -463,7 +463,7 @@ npx playwright install chromium      # 只装 chromium 即可
 
 > 踩坑（2026-11-04）：先跑过 `pnpm build` 再跑 E2E / `pnpm dev`，web 可能起不来——`Failed to resolve import "#app-manifest"`（`.nuxt` 已被 build 重写，但 Vite 预打包缓存还是旧的），或 nitro `prepareDir` 清理 `apps/web/dist` 失败。处置：删掉 `apps/web/node_modules/.vite`、`apps/web/.nuxt`、`apps/web/dist` 三个生成物后重试（都不入 git，删了自动重建）。
 
-> 启动脚本的包管理器按 **`npm_execpath` → `corepack pnpm`** 两档解析（`scripts/start-e2e.mjs:38-44`）：仓库用 corepack 固定 pnpm 版本，该环境下 `pnpm` 不在 PATH，硬编码 `spawn("pnpm")` 会让 web 静默起不来（2026-11-01 review H-2）。启动期子进程秒退会立即报错并退出，不会白等 60s 超时。
+> 启动脚本的包管理器按 **`npm_execpath` → `corepack pnpm`** 两档解析（`scripts/start-e2e.mjs:38-44`）：仓库用 `packageManager` 固定 pnpm 版本；corepack 兜底分支仅在 Node ≤24 且已 `corepack enable` 时可用（Node ≥25 已移除 corepack），硬编码 `spawn("pnpm")` 会让 web 静默起不来（2026-11-01 review H-2）。启动期子进程秒退会立即报错并退出，不会白等 60s 超时。
 
 ### 6.2 测试惯例增补（2026-08-11）
 
@@ -475,7 +475,7 @@ npx playwright install chromium      # 只装 chromium 即可
 
 ## 7. 提交前检查清单
 
-- [ ] `pnpm verify` 一次跑全（eslint + typecheck + vitest + cargo fmt --check + cargo clippy + cargo test，与 CI 对齐）
+- [ ] `pnpm docs:check` 全绿（设计 P0 + 链接/登记/legacy 台账）（lint + typecheck + docs check + vitest + cargo fmt/clippy/test；CI 另有依赖审计/构建/windows-test，本项 ≠ CI 全关）
 - [ ] `pnpm lint` 通过
 - [ ] `pnpm typecheck` 通过
 - [ ] `pnpm test` 通过

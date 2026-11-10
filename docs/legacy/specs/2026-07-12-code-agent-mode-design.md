@@ -1,6 +1,7 @@
 # CloudMind-Zome 编程 Agent 模式 — 设计规格
 
 > **状态（归档 2026-11-10）**：结局＝部分实现 | 依据＝`5d08992`；仅 3 工具保留 | 取代者＝无 | 台账＝[legacy/README.md](../README.md)
+> **编者注（2026-11-10）**：本横幅中 `session.set_mode` 与 chat/code 双模式已于 2026-08-12 全链路移除（commit `5d08992`）；`projectRoot` 路径限制未进入生产装配（`ToolContext.projectRoot` 产线不注入，工具回退 `workspaceDir`/`files/`）；仅 3 个工具仍为现行内置。
 
 > **历史文档 / 部分落地**：引擎侧已实现（`session.set_mode`、chat/code 双模式、`list_files` / `edit_file` / `run_command` 工具、projectRoot 路径限制）；前端 IDE 工作区（Monaco 编辑器、CodeWorkspace、FileTree）曾实现但后续已移除，当前前端无 IDE 面板。保留用于追溯历史。
 

@@ -1,6 +1,7 @@
 # CloudMind-Zome JS/TypeScript 重构实现计划
 
 > **状态（归档 2026-11-10）**：结局＝部分实现 | 依据＝主体落地；Tauri 桌面端已移除（2f23679）、Rust tokenizer/crypto/sandbox 已删；语义路由/优先级队列等未落地 | 取代者＝无 | 台账＝[legacy/README.md](../README.md)
+> **编者注（2026-11-10）**：横幅中的移除日期有误——旧 `backend/` 与 `frontend/` 的实际移除提交为 `f390431`（2026-07-12，非 2026-07-02）；另 Tauri 桌面端已于 2026-08-19 移除（`2f23679`），Rust tokenizer/crypto/sandbox 亦已删除。
 
 > **历史文档 / 已归档**：本计划记录 2026-06-24 期间将项目从 Python 后端迁移到 Node.js/TypeScript 新架构的原始实施计划。迁移已完成，旧 Python 后端（`backend/`）和旧版 Tauri 前端（`frontend/`）已于 2026-07-02 移除。本文档保留用于追溯历史，不再作为当前实施依据。
 

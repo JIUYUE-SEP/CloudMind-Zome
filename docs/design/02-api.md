@@ -13,7 +13,7 @@ superseded_by: null
 
 > 本文是 §2 设计合同；原则与不变量见 `DESIGN.md`，当前数字见 `STATUS.md`，历史版本见 `docs/legacy/`。
 
-> 版本：2026-11-01 对账 | 覆盖全部 REST 端点 + WebSocket 帧 | 实现见 `services/engine/src/api/routes/`、`services/engine/src/api/ws/`
+> 版本：2026-11-10 对账 | 覆盖全部 REST 端点 + WebSocket 帧 | 实现见 `services/engine/src/api/routes/`、`services/engine/src/api/ws/`
 
 Engine 默认监听 `http://127.0.0.1:8848`（可用 `PORT` 环境变量修改）。所有端点**无前缀**（直接挂在根路径下）。
 
@@ -178,7 +178,7 @@ Swagger UI 包含所有 REST 端点的摘要、标签和参数说明，可用于
 - `load_tool` — 按需工具取回（免审批）：按限定名取回 `mcp__`/`ext__` 动态工具的完整描述 + parameters JSON Schema 并注入后续步骤（session 粘性 LRU 16 取回序）；原子 fail-closed——未知名返错误+可用名录、内置名返「已常驻无需取回」，任一非法整体不生效
 - `send_private_message` — Intermind 人形间私信（免审批、审计留痕；傀儡不可用）
 - `read_private_messages` — Intermind 读全文（免审批；傀儡不可用）
-- `recall` — 回忆工具（上阁楼）：`action=topics` 浏览压缩档目录、`action=read` 按 `topicId`/`query` 取归档原文（分页 + 翻页指引，单条/总输出截断护栏；免审批、需白名单授权、傀儡硬禁；归档原文不经 L4 自动注入）
+- `recall` — 回忆工具（上阁楼）：`action=topics` 浏览压缩档目录、`action=read` 按 `topicId`/`query` 取归档原文（分页 + 翻页指引，单条/总输出截断护栏；免审批、需白名单授权、傀儡硬禁；普通归档原文不经 L4 自动注入，`importance=high` 话题原文例外（2026-11-04 起经 highKept 从归档回读注入））
 
 ### Blueprints
 

@@ -49,7 +49,7 @@ Subagent: 前台/后台借用其他 Agent 执行子任务
   - `load_tool` — 按限定名取回动态工具完整 schema（免审批；动态工具目录化按需取回——MCP/外部插件工具默认只占 L1 一行目录，取回后注入后续步骤，session 粘性 LRU 16）
 - **blurb 管理** — 动态工具与 Skill 的目录简介可见可管：`/settings/tools` 子页面四态徽标（待生成/LLM/已编辑/已过期）、行内编辑（用户编辑永不被自动覆盖）、按件/全部重生成；引擎端点 `GET /agents/:id/tool-catalog`、`POST /agents/:id/tool-blurbs/regenerate`、`PUT /tool-blurbs/:name`
 - **MCP 接入** — 经 `DATA_DIR/mcp-servers.json` 配置接入 stdio MCP server，工具以 `mcp__<server>__<tool>` 命名（64 字符封顶哈希后缀）注入 Agent 工具管线；审批 fail-closed（仅 `readOnlyHint===true` 免审批），`toolOverrides` 可按限定名本地覆盖（免审批/强制审批/`allowRemember` 放行「本会话免问」，默认禁）；调用失败自愈封顶一次（ping 探活分流 + single-flight 重连后重试），server 崩溃工具不消失（断线保注册）；单 server 失败降级（记 warn，不阻塞整体）
-- **上下文管线** — ContextPipeline L1–L6 分层组装，tiktoken 真实计数，超预算按 L5 → L4 → L6-ext → L3 自动降级；话题压缩归档（L5 摘要注入）与 L4 语义检索已接入管线（Phase 1–3）
+- **上下文管线** — ContextPipeline L1–L6 分层组装，tiktoken 真实计数，超预算按 L5 → L4 → L6-ext → L3 自动降级；话题压缩归档（L5 摘要注入）与 L4 语义检索已接入管线（Phase 1–7 全部完成）
 - **上下文水位与换班** — 上下文用量主裁 = 估算 + 实测双轨（协议感知估算，步后 usage 实测取大）：≥70% 注入提醒、≥90% 撞顶自动产出 `[交接书]` 并换班续跑（回合绝不静默）；交接书四件套 = 三分法内容 / 足迹机械附 / 瘦身写作间 / 开工指引，`handoffMaxShifts` 保险丝（缺省 5，clamp 1-10）封顶棒数；跨连接 cancel 统一走 registry 仲裁面 + chainId 代际防旧链复活；机制细节见 [`docs/design/01-architecture.md`](docs/design/01-architecture.md)
 - **长期记忆** — per-Agent JSON/JSONL 文档存储（原子写）；旧话题经 LLM 压缩为摘要归档（`_compressed/`），原始消息移入归档可恢复
 - **心智系统** — SOUL.md 人格核心注入 L1；MIND.md 动态经验档案（话题压缩时 LLM 沉淀、置信度过滤、注入防御）
@@ -160,7 +160,7 @@ pnpm build            # 构建所有包
 pnpm test             # 运行所有测试
 pnpm typecheck        # 类型检查
 pnpm lint             # 代码检查
-pnpm verify           # 本地总闸：lint + typecheck + vitest + cargo fmt/clippy/test（= CI 全部检查关，push 前跑这个）
+pnpm verify           # 本地总闸：lint + typecheck + vitest + cargo fmt/clippy/test（不含依赖审计/构建/windows-test；CI 全关见 .github/workflows/ci.yml）
 pnpm test:coverage    # 覆盖率报告
 pnpm bench            # Benchmark（document-store / repositories / react）
 pnpm test:e2e         # Playwright 端到端测试（自动启动 engine + web）
@@ -171,7 +171,7 @@ pnpm --filter @cloudmind/engine test
 pnpm --filter @cloudmind/web test
 ```
 
-Windows 亦可直接双击根目录 `start-dev.bat`（或跑 `start-dev.ps1`）：分两个终端窗口分别起 engine 与 web，等价于 `pnpm dev`。
+Windows 亦可直接双击根目录 `start-dev.bat`（或跑 `start-dev.ps1`）：分两个终端窗口分别起 engine 与 web（不含 shared 的 `tsc --watch`，不严格等价 `pnpm dev`）。
 
 ---
 
@@ -232,7 +232,7 @@ DATA_DIR/
     ├── scheduler.jsonl    # 定时任务
     ├── files/             # 工具可读写目录
     ├── skills/            # Agent 私有 Skill
-    └── indices/           # 向量索引（sidecar HNSW）
+    └── indices/hnsw/      # 向量索引（sidecar HNSW）
 ```
 
 ---

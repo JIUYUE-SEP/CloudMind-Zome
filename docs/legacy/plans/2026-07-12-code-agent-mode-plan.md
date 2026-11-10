@@ -1,6 +1,7 @@
 # CloudMind-Zome 编程 Agent 模式 — 实现计划（Phase 1）
 
 > **状态（归档 2026-11-10）**：结局＝部分实现 | 依据＝`5d08992` 全链移除双模式；仅 3 工具保留 | 取代者＝无 | 台账＝[legacy/README.md](../README.md)
+> **编者注（2026-11-10）**：本横幅「引擎侧已实现（chat/code 模式与三个新工具）」已过时——chat/code 双模式与 `session.set_mode` 已于 2026-08-12 全链路移除（commit `5d08992`）；现状仅保留 `list_files` / `edit_file` / `run_command` 三个工具，`code.*` WS 帧从未落地。
 
 > **历史文档 / 部分落地**：引擎侧已实现（chat/code 模式与三个新工具）；前端 IDE 面板（Monaco / CodeWorkspace / FileTree）后续已移除，`code.*` WS 帧协议未落地。保留用于追溯历史。
 
