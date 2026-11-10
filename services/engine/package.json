@@ -6,9 +6,9 @@
     "dev": "tsx watch src/bootstrap.ts",
     "build": "tsc",
     "start": "node dist/src/bootstrap.js",
-    "test": "vitest run",
+    "test": "vitest run --reporter=default --reporter=json --outputFile=../../.tmp/test-results-engine.json",
     "test:sidecar": "cargo build --manifest-path ../../crates/zome-sidecar/Cargo.toml && vitest run --config vitest.smoke.config.ts",
-    "test:coverage": "vitest run --coverage",
+    "test:coverage": "vitest run --coverage --reporter=default --reporter=json --outputFile=../../.tmp/test-results-engine.json",
     "bench": "vitest bench",
     "lint": "eslint src tests",
     "typecheck": "tsc --noEmit"

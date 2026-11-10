@@ -32,6 +32,8 @@ const steps = [
   { name: "typecheck", cmd: "pnpm", args: ["typecheck"], cwd: root, shell: pnpmShell },
   { name: "docs check", cmd: "pnpm", args: ["docs:check"], cwd: root, shell: pnpmShell },
   { name: "vitest (turbo test)", cmd: "pnpm", args: ["test"], cwd: root, shell: pnpmShell },
+  // 读上一步写出的 vitest JSON 报告，核对 STATUS.md 声明的测试规模（不重复跑测试）
+  { name: "test count", cmd: "pnpm", args: ["check:test-count"], cwd: root, shell: pnpmShell },
   { name: "cargo fmt --check", cmd: "cargo", args: ["fmt", "--check"], cwd: sidecarDir },
   {
     name: "cargo clippy",

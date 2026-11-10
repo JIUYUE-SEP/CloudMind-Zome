@@ -9,7 +9,7 @@ supersedes: []
 superseded_by: null
 ---
 
-# CloudMind-Zome 开发指南
+# CloudMind-Zome 开发指南
 
 > 本文是 §3 设计合同；原则与不变量见 `DESIGN.md`，当前数字见 `STATUS.md`，历史版本见 `docs/legacy/`。
 
@@ -379,7 +379,7 @@ export function apply(ctx, config) {
 
 **外部工具注册**：`ctx.tools.registerExternal(pluginName, tool)`——限定名 `ext__<plugin>__<tool>`；`parameters` 接受 JSON Schema（自动转换）或 zod schema；`accesses` 资源访问声明（缺省按 `[]` 归一，调度器并发分组用）；`requiresApproval` 缺省从严（=true），显式 `false` 声明只读免审批；agent 的 `tools` 白名单写限定名全名才启用；`ext__` 前缀一律禁「本会话免问」。同一插件被全局与 per-agent 同时启用时会挂载多次，第二次起同名工具注册撞名 warn 跳过（首次生效），属预期。
 
-**管理面**（2026-08-21 M1/M2）：设置页「外部插件」节可看清单并管理——全局启用/禁用/登记/config 编辑（写 `plugins.json`）、按 Agent 启用/禁用（写 `agents/<id>/plugins.yml`）；对应 REST `GET/PUT /plugins/manifest[/:name]` 与 `GET/PUT /agents/:id/plugins/manifest[/:name]`（见 API.md）。**变更重启 engine 生效（无热重载）**；YAML 回写会重写排版并丢弃手写注释（语义保留）。
+**管理面**（2026-08-21 M1/M2）：设置页「外部插件」节可看清单并管理——全局启用/禁用/登记/config 编辑（写 `plugins.json`）、按 Agent 启用/禁用（写 `agents/<id>/plugins.yml`）；对应 REST `GET/PUT /plugins/manifest[/:name]` 与 `GET/PUT /agents/:id/plugins/manifest[/:name]`（见 §2《REST / WebSocket 接口合同》）。**变更重启 engine 生效（无热重载）**；YAML 回写会重写排版并丢弃手写注释（语义保留）。
 
 **纪律与信任模型**：
 
@@ -402,6 +402,9 @@ pnpm --filter @cloudmind/web test
 # 覆盖率报告
 pnpm test:coverage
 
+# 测试数门禁（STATUS.md 声明 ↔ 最近一次测试运行写出的 JSON 报告）
+pnpm check:test-count
+
 # Benchmark
 pnpm bench
 ```
@@ -416,6 +419,14 @@ ls tests/e2e/*.spec.ts | wc -l
 ```
 
 `pnpm --filter @cloudmind/engine test:sidecar` 才跑 smoke 档（cargo build + `vitest.smoke.config.ts`）。
+
+**测试数门禁 `pnpm check:test-count`**（`tools/check-test-count.mjs`）：只认测试运行器自己产出的 JSON 报告，不数字面 `test(`（`it.each` 展开与条件跳过会让字面计数失真）。数据流：
+
+- engine / web 的 `test`（及 engine `test:coverage`）脚本已带 `--reporter=json --outputFile=../../.tmp/test-results-{engine,web}.json`，跑完测试即有报告；
+- 门禁读报告核对 `STATUS.md` 声明的「文件数 / 用例数」，并用 `playwright test --list --reporter=json` 现场核对 e2e 例数（不启动服务/浏览器）；
+- sidecar 的 cargo 用例数默认 SKIP（本机可能无 Rust），`node tools/check-test-count.mjs --with-cargo` 才现场 `cargo test -- --list` 核对；
+- 缺报告（没跑过测试）或数字对不上 → 失败；测试文件比报告新 → 告警「报告可能过期」。报告写在 `.tmp/`（已 gitignore，不入库）。
+- 门禁只核对**规模**，通过率由 `pnpm test` 本身把关；已接入 `pnpm verify` 与 CI 的 `windows-test` job（该 job 跑 engine + web 两包测试并产出报告；ubuntu job 只跑 engine 覆盖率，故不接本门禁）。
 
 当前测试覆盖：
 - `services/engine/tests/api/` — REST / WebSocket API
@@ -479,6 +490,7 @@ npx playwright install chromium      # 只装 chromium 即可
 - [ ] `pnpm lint` 通过
 - [ ] `pnpm typecheck` 通过
 - [ ] `pnpm test` 通过
+- [ ] `pnpm check:test-count` 通过（改了测试且在 `STATUS.md` 更新数字后；门禁读 `pnpm test` 写出的报告）
 - [ ] `pnpm build` 通过
 - [ ] 新增/修改代码覆盖率达到项目目标（核心模块 ≥ 70%）
 - [ ] `/health` 返回 200

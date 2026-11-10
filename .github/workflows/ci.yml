@@ -114,3 +114,7 @@ jobs:
 
       - name: Test engine and web
         run: pnpm --filter @cloudmind/engine --filter @cloudmind/web test
+
+      # 测试数门禁：读上一步两包写出的 .tmp/ JSON 报告，核对 STATUS.md 声明的规模
+      - name: Test count gate
+        run: pnpm check:test-count

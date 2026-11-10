@@ -10,7 +10,7 @@
     "postinstall": "nuxt prepare",
     "typecheck": "nuxt typecheck",
     "lint": "eslint .",
-    "test": "vitest run",
+    "test": "vitest run --reporter=default --reporter=json --outputFile=../../.tmp/test-results-web.json",
     "test:dev": "vitest"
   },
   "dependencies": {

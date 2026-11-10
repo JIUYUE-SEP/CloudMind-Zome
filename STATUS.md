@@ -16,7 +16,7 @@
 
 ## 质量现状
 
-> 实测基准：2026-11-05（迁移后未复跑；本机 Node 26 / 无 Rust，复跑边界见 [NEXT_STEPS](NEXT_STEPS.md)）。
+> 实测基准：2026-11-05（用例数口径与 2026-11-10 门禁复跑一致；本机与 CI 的环境差异见下文「复现边界」）。
 
 | 项目 | 结果 |
 |---|---|
@@ -27,6 +27,7 @@
 | 设计门禁 P0 | 通过（11 份设计文档、索引 12 行含 §0） |
 | 设计门禁 P1（同提交纪律） | 通过（基线 `32e6cc3`，迁移后新提交漂移 0） |
 | 文档门禁 check-docs | 通过（零死链 / 零孤儿 / legacy 台账一致） |
+| 测试数门禁 check:test-count | 通过（engine 189/1830、web 40/309、e2e 8；sidecar 需 `--with-cargo`） |
 
 ## 下一个里程碑
 
@@ -35,9 +36,16 @@
 ## 验证与复现
 
 ```sh
-pnpm verify        # lint + typecheck + vitest + cargo（Rust 可选，但 verify 固定含 cargo 三关）
+pnpm verify        # lint + typecheck + docs check + vitest + 测试数门禁 + cargo（Rust 可选，但 verify 固定含 cargo 三关）
 pnpm docs:check    # 设计门禁 P0 + 文档链接/登记/legacy 台账
+pnpm check:test-count   # 测试数门禁：STATUS 声明 ↔ 最近一次 pnpm test 写出的 .tmp/ JSON 报告
 node tools/check-design.mjs --history --strict   # P1 同提交纪律（发布/合并门前）
 ```
+
+**复现边界（本机 vs CI 口径）**：
+
+- **Node**：CI 与 `.nvmrc` 为 22；本机曾以 26 复跑。Node 26 下 web 单测有 31 例失败（`localStorage` 全局行为差异，报错起点 `apps/web/stores/ui-mode.ts` 等），engine 1830 例正常——这是环境差异，未在 Node 22 复核前不要据此判断代码回归。
+- **Rust / protoc**：本机无工具链，`pnpm verify` 的 cargo fmt/clippy/test 三关不可执行（sidecar 测试数同理只能 `--with-cargo` 时才核对）。
+- **包管理器**：本机无 corepack，pnpm 需外置（`npx pnpm@10.33.0`）。
 
 > **数字只在这里维护**：README 只保留被门禁核对的声明；DESIGN / AGENTS / 其他文档一律引用本文件，不复制数字。

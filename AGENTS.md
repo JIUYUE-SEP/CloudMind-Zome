@@ -27,6 +27,7 @@ pnpm typecheck / pnpm lint
 pnpm verify               # 本地总闸：lint + typecheck + vitest + cargo fmt/clippy/test
 pnpm test:e2e             # Playwright（自动起 engine+web）
 pnpm docs:check           # 设计门禁 P0 + 文档链接/登记/legacy 台账
+pnpm check:test-count     # 测试数门禁：STATUS.md 声明 ↔ 最近一次 pnpm test 的 JSON 报告
 node tools/check-design.mjs --history --strict   # P1 同提交纪律（发布/合并前）
 ```
 
@@ -60,6 +61,7 @@ node tools/check-design.mjs --history --strict   # P1 同提交纪律（发布/�
 - **§ 编号永久冻结**：不重排、不复用；新增机制才新增 §。
 - **代码与设计同提交**：改了某份 `docs/design/*.md` 的 `code:` 声明的文件，必须同提交改那份文档；确无设计影响时，在提交信息独占一行写 `Design: none`。
 - **数字必须实测**：测试数、体积、SHA 只写 `STATUS.md`，禁止"大概 / 估计"。
+- **测试数变更必须过门禁**：测试规模变了 → 跑 `pnpm test`（写 `.tmp/` JSON 报告）→ 更新 `STATUS.md` → `pnpm check:test-count` 全绿。门禁只认报告，不数字面 `test(`。
 - **行为变更必须有测试**；测试全绿才算完成。
 - **文档迁移用 `git mv`**，同提交更新索引、`verified` 日期与所有引用；不得引用迁移前旧路径（映射见 `docs/legacy/README.md`）。
 - **legacy 只增不改**：只允许追加编者注/状态行，不改正文。
