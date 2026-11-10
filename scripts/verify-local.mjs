@@ -30,6 +30,7 @@ const pnpmShell = isWin;
 const steps = [
   { name: "eslint (turbo lint)", cmd: "pnpm", args: ["lint"], cwd: root, shell: pnpmShell },
   { name: "typecheck", cmd: "pnpm", args: ["typecheck"], cwd: root, shell: pnpmShell },
+  { name: "docs check", cmd: "pnpm", args: ["docs:check"], cwd: root, shell: pnpmShell },
   { name: "vitest (turbo test)", cmd: "pnpm", args: ["test"], cwd: root, shell: pnpmShell },
   { name: "cargo fmt --check", cmd: "cargo", args: ["fmt", "--check"], cwd: sidecarDir },
   {

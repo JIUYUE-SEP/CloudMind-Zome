@@ -29,7 +29,7 @@ Subagent: 前台/后台借用其他 Agent 执行子任务
 
 - **私聊** — 与单个 Agent 一对一对话，WebSocket 流式输出（正文 / 思考 / 工具调用分帧推送）
 - **群聊** — 多 Agent 会话，@mention 路由（`@all` / `@所有人` 广播，无 @ 时全员回复）；同 session 消息经 promise chain 串行处理（灭回复颠倒）
-- **Intermind 私信** — 人形间写信型私信：`send_private_message` 写信入 `intermind:<peer>` 独立会话并触发接收方一轮感知回合即时读信；感知回合内回信搭车（只入队、不再次唤醒，连环惊醒机制上不可能）；免审批但需工具白名单显式授权，warn 级审计留痕；傀儡硬禁邮（swarm 无法轰炸）；`read_private_messages` 可读完整来往信件（不受 200 字摘要截断）；设计定案见 [`docs/design/intermind.md`](docs/design/intermind.md)
+- **Intermind 私信** — 人形间写信型私信：`send_private_message` 写信入 `intermind:<peer>` 独立会话并触发接收方一轮感知回合即时读信；感知回合内回信搭车（只入队、不再次唤醒，连环惊醒机制上不可能）；免审批但需工具白名单显式授权，warn 级审计留痕；傀儡硬禁邮（swarm 无法轰炸）；`read_private_messages` 可读完整来往信件（不受 200 字摘要截断）；设计定案见 [`docs/design/06-intermind.md`](docs/design/06-intermind.md)
 - **Agent 管理** — 创建、编辑、删除 Agent（基本资料 / 人设 / 模型 / Skill / 工具 / 外观）
 - **工具调用** — ReActLoop 调用 15 个内置工具（真实清单见 `services/engine/src/tools/builtin/index.ts`）：
   - `read_file` — 读取工作区文件（免审批）
@@ -50,11 +50,11 @@ Subagent: 前台/后台借用其他 Agent 执行子任务
 - **blurb 管理** — 动态工具与 Skill 的目录简介可见可管：`/settings/tools` 子页面四态徽标（待生成/LLM/已编辑/已过期）、行内编辑（用户编辑永不被自动覆盖）、按件/全部重生成；引擎端点 `GET /agents/:id/tool-catalog`、`POST /agents/:id/tool-blurbs/regenerate`、`PUT /tool-blurbs/:name`
 - **MCP 接入** — 经 `DATA_DIR/mcp-servers.json` 配置接入 stdio MCP server，工具以 `mcp__<server>__<tool>` 命名（64 字符封顶哈希后缀）注入 Agent 工具管线；审批 fail-closed（仅 `readOnlyHint===true` 免审批），`toolOverrides` 可按限定名本地覆盖（免审批/强制审批/`allowRemember` 放行「本会话免问」，默认禁）；调用失败自愈封顶一次（ping 探活分流 + single-flight 重连后重试），server 崩溃工具不消失（断线保注册）；单 server 失败降级（记 warn，不阻塞整体）
 - **上下文管线** — ContextPipeline L1–L6 分层组装，tiktoken 真实计数，超预算按 L5 → L4 → L6-ext → L3 自动降级；话题压缩归档（L5 摘要注入）与 L4 语义检索已接入管线（Phase 1–3）
-- **上下文水位与换班** — 上下文用量主裁 = 估算 + 实测双轨（协议感知估算，步后 usage 实测取大）：≥70% 注入提醒、≥90% 撞顶自动产出 `[交接书]` 并换班续跑（回合绝不静默）；交接书四件套 = 三分法内容 / 足迹机械附 / 瘦身写作间 / 开工指引，`handoffMaxShifts` 保险丝（缺省 5，clamp 1-10）封顶棒数；跨连接 cancel 统一走 registry 仲裁面 + chainId 代际防旧链复活；机制细节见 [`docs/架构文档.md`](docs/架构文档.md)
+- **上下文水位与换班** — 上下文用量主裁 = 估算 + 实测双轨（协议感知估算，步后 usage 实测取大）：≥70% 注入提醒、≥90% 撞顶自动产出 `[交接书]` 并换班续跑（回合绝不静默）；交接书四件套 = 三分法内容 / 足迹机械附 / 瘦身写作间 / 开工指引，`handoffMaxShifts` 保险丝（缺省 5，clamp 1-10）封顶棒数；跨连接 cancel 统一走 registry 仲裁面 + chainId 代际防旧链复活；机制细节见 [`docs/design/01-architecture.md`](docs/design/01-architecture.md)
 - **长期记忆** — per-Agent JSON/JSONL 文档存储（原子写）；旧话题经 LLM 压缩为摘要归档（`_compressed/`），原始消息移入归档可恢复
 - **心智系统** — SOUL.md 人格核心注入 L1；MIND.md 动态经验档案（话题压缩时 LLM 沉淀、置信度过滤、注入防御）
 - **向量记忆** — 经 Rust sidecar（HNSW）的跨会话语义检索，作为 L4 层注入上下文（相似度判准入、时间衰减只影响排序；已压缩话题原文默认排除，`importance=high` 的话题保留原文可跨档召回），需配置 embedder；sidecar 可手动运行，或在系统设置开启「自动启动向量侧车」由 engine 拉起（默认关；不运行时向量记忆静默降级，对话不受影响）
-- **外部插件（器官）** — 用户自装纯 JS 插件扩展系统：全局清单 `DATA_DIR/plugins.json`、per-agent 清单 `agents/<id>/plugins.yml`（与 SOUL.md 同级）；可监听引擎事件缝（感知注入/LLM 请求/回合/归档/审批）、注册 `ext__` 前缀外部工具（审批缺省从严）；无热重载，重启生效；开发指引见 [`docs/开发指南.md`](docs/开发指南.md) §5.7
+- **外部插件（器官）** — 用户自装纯 JS 插件扩展系统：全局清单 `DATA_DIR/plugins.json`、per-agent 清单 `agents/<id>/plugins.yml`（与 SOUL.md 同级）；可监听引擎事件缝（感知注入/LLM 请求/回合/归档/审批）、注册 `ext__` 前缀外部工具（审批缺省从严）；无热重载，重启生效；开发指引见 [`docs/design/03-engineering.md`](docs/design/03-engineering.md) §5.7
 - **Skill 系统** — 基于 SKILL.md 的技能加载（内置目录 / 全局目录 / Agent 私有目录），已工具化：L1 只注技能目录（名字+一句话）作发现入口，规程正文经 `skill` 工具按名取回（不预塞全文进上下文）；技能不存在返回可用列表（fail-closed）；活跃保护——话题压缩摘要记 usedSkills，组装时自动重取规程正文（尾部 system 注入，取失败跳过）；`POST /agents/:id/skills/reload` 热重载；调用记录落 `skill-history.jsonl`（`GET /agents/:id/skill-history` 查询）
 - **Plan / Subagent** — 计划管理（REST，plans.jsonl 持久化，重启自动恢复）与 `dispatch_subagent` 工具（前台/后台借用其他 Agent；后台任务持久化 subagent-tasks.jsonl，重启 running 标 lost，输出超 ~4KB 截尾 preview + 全量 log 双轨；`kind` 分型——delegate 借用人形 / puppet 傀儡：调用方的一次性分身，无 SOUL 无记忆、记忆即弃，用主人的模型与工具裸跑，写类操作回主人会话审批）；终态任务可 resume（`POST /agents/:id/subagents/:taskId/resume`，同简报重跑、复用记录 attempts+1）；任务终态通知注入 owner 感知回合（开关 `subagentNotify` 缺省开）；`dispatch_subagent_batch` 批量 swarm（模板 × ≤16 items 全傀儡派发，burst 坡道 + 429 限流自适应续跑，结果 XML 原位聚合，无审批桥接——面向只读/分析/汇总类批量任务）
 - **定时任务** — Cron 调度，到点自动给 Agent 派发任务
@@ -62,7 +62,7 @@ Subagent: 前台/后台借用其他 Agent 执行子任务
 - **蓝图工作流** — start / llm / tool / end 节点编排（线性链）
 
 > 规划中：蓝图分支/并行/审批、公共 Skill 池、多用户
-> 完整功能状态见 [`docs/路线图.md`](docs/路线图.md)
+> 完整功能状态见 [`docs/status/README.md`](docs/status/README.md)
 
 ---
 
@@ -179,15 +179,14 @@ Windows 亦可直接双击根目录 `start-dev.bat`（或跑 `start-dev.ps1`）�
 
 | 文档 | 内容 |
 |------|------|
-| [`docs/README.md`](docs/README.md) | **文档地图**：现行区 / archive 档案区的分区规则、维护纪律、全部文档索引（迷路先看这里） |
-| [`docs/项目导览.md`](docs/项目导览.md) | 新人入口：产品定义、词汇解释、架构骨架、子系统全景、迷路时的读法 |
-| [`docs/开发指南.md`](docs/开发指南.md) | 本地开发、调试技巧、常见任务、提交前检查清单 |
-| [`docs/API.md`](docs/API.md) | Engine REST 与 WebSocket 端点契约、帧、错误码、鉴权 |
-| [`docs/DEPLOY.md`](docs/DEPLOY.md) | Web 部署指南（含 sidecar 准备） |
-| [`docs/架构文档.md`](docs/架构文档.md) | 分层架构、核心机制、数据流、配置系统、安全模型 |
-| [`docs/路线图.md`](docs/路线图.md) | 功能状态：已实现 / 部分实现 / 规划中 / 已废弃 |
+| [`STATUS.md`](STATUS.md) | 当前状态唯一事实来源：版本 / 质量现状 / 门禁 / 里程碑 |
+| [`NEXT_STEPS.md`](NEXT_STEPS.md) | 下一步：本期任务 / 待设计池 / 未闭环风险 / 决策记录 |
+| [`DESIGN.md`](DESIGN.md) | 设计合同：原则 / 不变量 / 11 份 § 设计文档索引 / 不做清单 |
+| [`AGENTS.md`](AGENTS.md) | AI agent 指引（命令 / 代码地图 / 纪律 / 边界） |
+| [`CHANGELOG.md`](CHANGELOG.md) | 版本级事实（最小版） |
+| [`docs/README.md`](docs/README.md) | **四区文档地图**：status 现状 / design 设计 / legacy 历史 + 支撑材料（迷路先看这里） |
 
-> 其余目录：`docs/design/`（进行中的设计）、`docs/issues/`（未决问题）、`docs/references/`（外部参考）、`docs/examples/`（可运行示例）、`docs/archive/`（只增不改的 specs / plans / reviews）。分区规则与单篇索引见 [`docs/README.md`](docs/README.md)。
+> 四区入口：现状 `STATUS.md` + `docs/status/`；下一步 `NEXT_STEPS.md`；设计 `DESIGN.md` + `docs/design/`；历史 `docs/legacy/`。分区规则与索引见 [`docs/README.md`](docs/README.md)。
 
 ---
 
@@ -240,7 +239,7 @@ DATA_DIR/
 
 ## 当前状态
 
-核心功能可用，API 可能变动。详见 [`docs/路线图.md`](docs/路线图.md)。
+核心功能可用，API 可能变动。详见 [`docs/status/README.md`](docs/status/README.md)。
 
 ---
 

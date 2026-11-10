@@ -1,71 +1,62 @@
 # docs 文档地图
 
-> 本目录分两区：**现行区**（与代码同寿命，随时销记）与 **archive/ 档案区**（当时的真相，只增不改）。
-> 找现状读现行区，找历史读档案区。别拿档案当现状，别把现状拖进档案。
-> 最后对账：2026-11-05（docs 65 篇 + 根 README 共 66 个文件、51 处相对链接**零死链**；现行区单篇均已收录于下方明细；archive 区另有 2 处历史路径引用已失效——按「只增不改」保留，台账见 [`archive/reviews/2026-11-01-docs-completeness-audit.md`](archive/reviews/2026-11-01-docs-completeness-audit.md)）
+> 本目录按**文档生命周期**分四区：`status` 现状 / `next` 下一步 / `design` 设计 / `legacy` 历史。
+> 找现状读根级 `STATUS.md` 与 `docs/status/`；找待做读 `NEXT_STEPS.md`；找设计读 `DESIGN.md` 与 `docs/design/`；找历史读 `docs/legacy/`。
+> **最后对账**：2026-11-10（HEAD 基线见 STATUS；当前 docs 67 篇 + 根 6 篇 + 代码区 3 篇）
 
----
+## 先读
 
-## 现行区
+1. [`../STATUS.md`](../STATUS.md) — 现在是什么状态、多少、到哪一步（数字唯一源）
+2. [`../DESIGN.md`](../DESIGN.md) — 原则、不变量、§ 设计树索引、不做清单
+3. [`status/项目导览.md`](status/项目导览.md) — 概念地图与词汇表（新人入口）
+4. [`../NEXT_STEPS.md`](../NEXT_STEPS.md) — 接下来做什么（含未闭环风险）
 
-| 文档 | 内容 | 口径 |
-|------|------|------|
-| [`项目导览.md`](项目导览.md) | 新人入口：产品定义、词汇解释、架构骨架、子系统全景、迷路读法 | 快照，漂移随单修 |
-| [`路线图.md`](路线图.md) | 功能状态：已实现 / 部分实现 / 规划中 / 已废弃 | 每条可追溯到代码 |
-| [`架构文档.md`](架构文档.md) | 分层架构、核心机制、数据流、配置系统、安全模型 | 与实现同步销记 |
-| [`API.md`](API.md) | Engine REST 与 WebSocket 契约（端点/帧/错误码/鉴权） | 与路由同步 |
-| [`开发指南.md`](开发指南.md) | 本地开发、调试、常见任务、提交前检查清单、隐私红线 | 工程纪律本体 |
-| [`看门狗调参.md`](看门狗调参.md) | 看护三层阈值怎么调：参数总表、按症状查、写入方式、快照与日志读法 | 与 `plugins/watchdog` 同步 |
-| [`DEPLOY.md`](DEPLOY.md) | Web 部署指南（含 sidecar 准备） | 部署实况 |
-| [`design/`](design/) | 设计文档：已实施机制的设计定案与实施记录（现行参考与实施前留痕并存） | 落地后归 superpowers；已被现行文档引为权威参考的暂留此处 |
-| [`examples/`](examples/) | 示例（外部插件 hello 等） | 可运行 |
-| [`issues/`](issues/) | 未决问题跟踪（已解决的留作先例） | 活着才留 |
-| [`references/`](references/) | 外部参考资料 | 只读 |
+## 根级文档
 
-### 现行区单篇明细
+| 文档 | 内容 |
+|---|---|
+| [`../STATUS.md`](../STATUS.md) | 版本 / 质量现状 / 门禁 / 里程碑（覆写式，数字唯一源） |
+| [`../NEXT_STEPS.md`](../NEXT_STEPS.md) | 本期任务 / 待设计池 / 未闭环风险 / 决策记录 |
+| [`../DESIGN.md`](../DESIGN.md) | 设计合同总览：原则 / 不变量 / § 索引 / 不做清单 |
+| [`../AGENTS.md`](../AGENTS.md) | AI agent 指引唯一来源（命令 / 代码地图 / 纪律 / 边界） |
+| [`../CHANGELOG.md`](../CHANGELOG.md) | 版本级事实（最小版；用户特性文案在 web `/changelog`） |
 
-> 上表按目录给入口，下表按文件给直达——目录里的每一篇都在这里登记，不留孤儿。
+## 四区
 
-**design/ — 设计文档**
+| 区 | 索引 | 说明 |
+|---|---|---|
+| **status 现状** | [`status/README.md`](status/README.md) | 功能状态总表 + 3 篇参考文档（项目导览 / 看门狗调参 / DEPLOY）；不属设计合同 |
+| **design 设计** | [`../DESIGN.md`](../DESIGN.md) 的「设计树索引」 | 11 份 § 设计合同（架构 / API / 工程 / ContextPipeline / 看门狗 / Intermind / 工具目录 / blurb / sidecar / 记忆召回） |
+| **next 下一步** | [`../NEXT_STEPS.md`](../NEXT_STEPS.md) | 计划与未决事项；完成即迁 status，废弃则写 legacy |
+| **legacy 历史** | [`legacy/README.md`](legacy/README.md) | 冻结历史：49 篇（plans / 废止 specs / reviews / issue / phase4 报告 / 路线图快照）+ 结局台账；只增不改 |
 
-| 文件 | 内容 |
-|------|------|
-| [`context-pipeline-v2.md`](design/context-pipeline-v2.md) | ContextPipeline v2 设计（Phase 1–7 全部实现，现行上下文机制的权威参考） |
-| [`context-pipeline-phase4.md`](design/context-pipeline-phase4.md) | Phase 4 实施前报告（**已实施完成**，留作方案论证与现状核实的留痕） |
-| [`intermind.md`](design/intermind.md) | 人形间私信（Intermind）设计定案 |
-| [`watchdog.md`](design/watchdog.md) | 后台看护（turn 级卡死检测与中断）：实施前设计论证 + 实施记录 + 验收的**混合体**，文首有阅读口径；**P1–P4 均已实施**，语义审查缺省关闭；现行参数以 [`看门狗调参.md`](看门狗调参.md) 为准 |
+## 支撑材料（不属四区）
 
-**issues/ — 问题跟踪**
-
-| 文件 | 内容 |
-|------|------|
-| [`2026-07-17-scheduler-flaky.md`](issues/2026-07-17-scheduler-flaky.md) | scheduler 测试并行负载下 flaky（**已解决**，留作先例） |
-
-**references/ — 外部参考**
-
-| 文件 | 内容 |
-|------|------|
-| [`2026-08-07-opencode-acp-上下文压缩参考.md`](references/2026-08-07-opencode-acp-上下文压缩参考.md) | opencode ACP 上下文压缩的外部参考 |
-
-**examples/ — 可运行示例**
-
-| 文件 | 内容 |
-|------|------|
-| [`plugins/hello/index.mjs`](examples/plugins/hello/index.mjs) | 外部插件（器官）最小示例，开发指引见 `开发指南.md` §5.7 |
-
-## archive/ 档案区
-
-> **纪律：只增不改。** 这里的一切是"当时的真相"——过时是它的职责，不是它的缺陷。新文档直接落对应子目录。
-
-| 目录 | 内容 |
-|------|------|
-| [`archive/superpowers/specs/`](archive/superpowers/specs/) | 设计规格（各单决策定案，含不翻案条款） |
-| [`archive/superpowers/plans/`](archive/superpowers/plans/) | 实施计划（阶段 0 侦察 + 分阶段任务 + 验收标准） |
-| [`archive/reviews/`](archive/reviews/) | 独立审计报告（双眼睛流程的证据链，每条带 文件:行 证据） |
+| 路径 | 说明 |
+|---|---|
+| [`references/`](references/) | 外部参考资料（只读；设计输入） |
+| [`examples/`](examples/) | 可运行示例（外部插件 hello） |
+| `../services/engine/src/plugins/README.md` | 代码区插件文档（随代码维护） |
+| `../packages/skills/core/SKILL.md` | 内置技能定义（代码资产） |
+| `../spikes/001-mcp-integration/README.md` | 一次性技术验证（throwaway，历史参考） |
+| web `/changelog`（`apps/web/content/changelog.ts`） | 用户可见更新日志；与 `CHANGELOG.md` 分工：前者特性文案，后者版本事实 |
 
 ## 维护规则
 
-1. 功能状态变更 → 当单内同步 `路线图.md`（维护规则见其文末）；
-2. 机制变更 → 当单内同步 `架构文档.md` 与 `API.md`；
-3. 文档漂移发现者 = 修复者（`docs/archive/reviews/2026-07-29-code-vs-docs-drift.md` 先例）；
-4. 新 plan/spec/review 一律落 `archive/superpowers|reviews`，档案区是唯一位置。
+1. **status 与代码同步**：功能/机制变更时，同一提交内更新对应 status 文档或 § 设计文档，并刷新其"最后对账/verified"。
+2. **next 只放未实施项**：完成即从 `NEXT_STEPS.md` 删除并更新 status/CHANGELOG；放弃即删除并写 legacy（结局=未实施（放弃））。
+3. **design 定稿即冻结**：正文不再改写；结构变更用追加修订（带日期）或新文 + `superseded by`。
+4. **legacy 只增不改**：迁入时写文首状态行并在 `legacy/README.md` 台账登记；正文不改，只允许追加编者注。
+5. **迁移用 `git mv`**，同提交更新索引与所有引用；迁移后跑 `pnpm docs:check`。
+6. **单一权威**：数字只写 `STATUS.md`；设计只写 `docs/design/`；计划只写 `NEXT_STEPS.md`；历史只写 `docs/legacy/`。新增重复维护点视为缺陷。
+
+## 校验
+
+```sh
+pnpm docs:check    # check-design（P0 结构 / 索引 / code 归属）+ check-docs（链接 / 登记 / 旧路径 / legacy 台账）
+node tools/check-design.mjs --history --strict   # P1 代码↔设计同提交纪律（发布/合并前）
+```
+
+## 与旧版文档的对应
+
+2026-11-10 迁移：原档案区（plans / specs / reviews）整体迁入 `docs/legacy/`；原 issues、references 目录分别并入 legacy 与 references；原《架构文档》《API》《开发指南》与 3 篇机制设计、5 篇现行 spec 统一并入 `docs/design/`（§1–§11）。旧→新路径映射见 [`legacy/README.md`](legacy/README.md)。

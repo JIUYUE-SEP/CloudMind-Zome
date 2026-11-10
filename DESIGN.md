@@ -1,0 +1,74 @@
+# CloudMind-Zome 设计总览
+
+> **状态**：现行（设计合同）｜**适用版本**：2.0.0｜**最后核实**：2026-11-10
+> **读者**：改代码的人 / AI agent｜**本文不负责**：机制细则（见 `docs/design/`）、数字与验证状态（见 `STATUS.md`）、版本历史（见 `CHANGELOG.md`）
+> **编号纪律**：§ 编号永久冻结，不重排、不复用；文件名前缀 = § 号（`01-architecture.md` ↔ §1）。代码注释、测试、门禁里的 `§N` 引用都指这套编号。
+> **两层设计**：本文只放总览与合同（原则 / 不变量 / 索引 / 不做清单 / 关键决策）；机制细则在 `docs/design/`，冲突时以本文不变量为准，且必须同提交修订。
+
+## 0. 核心原则（按优先级排序）
+
+1. **本地优先、单用户**：所有数据留在本机 `~/.cloudmind-zome`（`CLOUDMIND_DATA_DIR` 可覆盖），无登录/注册，不做多用户隔离。
+2. **数字生命 / 人形栖息地**：每个 Agent 是有持久状态与人格的数字生命；工具、记忆、任务都服务于这个定位，而不是"多 Agent 协作平台"。
+3. **单一事实来源**：每类事实只写一处（数字→`STATUS.md`、设计→本文与 `docs/design/`、计划→`NEXT_STEPS.md`、历史→`docs/legacy/`），其余引用而不抄写。
+4. **失败可见、默认安全**：写类/出网/跨 Agent 操作默认需人工审批；不可用组件（如 sidecar）静默降级但不影响主流程；不静默失败。
+5. **历史只增不改**：已发生的计划、审计、决策进入 `docs/legacy/` 后只读；纠正用追加编者注，不改写历史。
+6. **门禁优于自觉**：文档与代码的漂移、数字与索引的不一致，由 `pnpm docs:check` 与 P1 同提交纪律机械拦截。
+
+## 设计树索引
+
+| § | 主题 | 状态 | 文件 | 代码入口 |
+|---|---|---|---|---|
+| §0 | 核心原则 | 本文 | — | — |
+| §1 | 系统架构与启动链 | 现行 | [01-architecture.md](docs/design/01-architecture.md) | `services/engine/src/bootstrap.ts` |
+| §2 | REST / WebSocket 接口合同 | 现行 | [02-api.md](docs/design/02-api.md) | `services/engine/src/api/server.ts` |
+| §3 | 工程约定与开发流程 | 现行 | [03-engineering.md](docs/design/03-engineering.md) | `package.json`、`scripts/verify-local.mjs` |
+| §4 | ContextPipeline 分层与降级 | 现行 | [04-context-pipeline.md](docs/design/04-context-pipeline.md) | `services/engine/src/context/pipeline.ts` |
+| §5 | 后台看护（心跳 + 语义审查） | 现行 | [05-watchdog.md](docs/design/05-watchdog.md) | `services/engine/src/plugins/watchdog/index.ts` |
+| §6 | Intermind 人形间私信 | 现行 | [06-intermind.md](docs/design/06-intermind.md) | `services/engine/src/intermind/service.ts` |
+| §7 | 动态工具按需目录 | 现行 | [07-tool-catalog.md](docs/design/07-tool-catalog.md) | `services/engine/src/core/dynamic-tool-loader.ts` |
+| §8 | 动态工具 blurb LLM 策展 | 现行 | [08-tool-blurb.md](docs/design/08-tool-blurb.md) | `services/engine/src/core/tool-blurb-summarizer.ts` |
+| §9 | blurb 管理面 v3 | 现行 | [09-blurb-management.md](docs/design/09-blurb-management.md) | `services/engine/src/core/tool-catalog-service.ts` |
+| §10 | sidecar 自启唤醒 | 现行 | [10-sidecar-autostart.md](docs/design/10-sidecar-autostart.md) | `services/engine/src/sidecar/autostart.ts` |
+| §11 | 长期记忆召回对齐 | 现行 | [11-memory-recall.md](docs/design/11-memory-recall.md) | `services/engine/src/context/semantic.ts` |
+
+状态机：`草稿 → 现行 → 已修订 → 已废弃`。`已废弃` 必须填 `superseded_by`，替代方在 front-matter 的 `supersedes` 里反向登记（门禁 P0 检查双向）。
+
+## 1. 不变量（最重要、不能被局部优化打破的条目）
+
+1. **鉴权不可绕过**：REST 除 `GET /health` 与 `/ws/*` 外一律要求 `Authorization: Bearer <token>`（含 `/docs`）；WS 握手校验 token + Origin 白名单。
+2. **turn.end 单发**：一轮对话只发一次 `turn.end`；异常/中断由 AgentWorker 补发，前端只在此时复位"生成中"状态；中断才带 `aborted.reason`。
+3. **热存储只含完整 step**：半截 step 不落盘；话题/记忆不变量依赖此条，取消/中断必须走统一收尾路径。
+4. **写路径收口**：`write_file`/`edit_file` 只能写 Agent 工作区 `files/` 子目录；关键状态文件在保护名单；`run_command` 为无沙箱命令，必须每次审批。
+5. **sidecar 可选**：sidecar 不可用时向量记忆静默降级，对话与工具不受影响；不允许把 sidecar 变成启动硬依赖。
+6. **单一事实来源**：数字只写 `STATUS.md`；设计只写 `docs/design/` § 文档；历史只写 `docs/legacy/`；违反即视为缺陷。
+7. **legacy 只增不改**：`docs/legacy/` 正文不可修改，只允许追加编者注/状态行。
+
+## 2. 术语表
+
+| 术语 | 含义 |
+|---|---|
+| Agent / 人形 | 有 id、人格（SOUL.md）、经验档案（MIND.md）、模型与工具配置的持久实体 |
+| Job / turn | AgentWorker 队列中的一个任务 / 一次完整对话回合（可含多个 ReAct step） |
+| ContextPipeline | 每轮组装 LLM 输入的分层管线（L1/L3/L4/L5/L6-core/L6-ext） |
+| 器官（外部插件） | 用户自装纯 JS 插件（`DATA_DIR/plugins/`），可注册 `ext__` 工具、监听事件缝 |
+| 傀儡（puppet） | `dispatch_subagent` 的一次性分身：无 SOUL/MIND、记忆即弃，用主人模型与工具 |
+| 换班移交（handoff） | 水位撞顶时写交接书、自动续跑的机制 |
+| legacy | 冻结历史区（`docs/legacy/`），只增不改 |
+
+## 3. 不做清单（能力边界 / 承诺边界）
+
+- 不做多用户支持：本地单用户定位，需要时整体重估。
+- 不做公共 Skill 池（pools / Fork / 回收站）。
+- 不做蓝图条件分支 / 并行 / 循环 / 审批检查点（现为线性链）。
+- 不做 Tauri 桌面端与"软件可整体分发"定位（2026-08-19 已移除/取消，见 `docs/legacy/`）。
+- 不做通用限流（仅 swarm 批量派发有 429 自适应续跑）。
+- 不在文档里复制数字/清单：一律引用 `STATUS.md` 或 `docs/design/`。
+
+## 4. 关键决策记录
+
+| 日期 | 决策 | 理由 | 影响 |
+|---|---|---|---|
+| 2026-11-10 | 文档体系采用模板骨架：根级 STATUS/NEXT_STEPS/DESIGN/AGENTS/CHANGELOG + `docs/design/` § 合同 + `docs/legacy/` + 门禁 | 可机器校验、防漂移、历史可追溯 | 本文件与 `docs/README.md` 成为入口 |
+| 2026-11-10 | 架构文档 / API / 开发指南迁入 `docs/design/`（§1–§3），受 P0/P1 覆盖 | 高漂移文档纳入同提交纪律 | 旧路径失效，legacy/README 提供映射 |
+| 2026-11-10 | AGENTS.md 入库（`.gitignore` 例外） | AI agent 指引唯一来源 | 新增维护面 |
+| 2026-11-10 | CHANGELOG 只记版本级事实 | 与 web `/changelog` 分工，避免第三处事实源 | 发布时追加 |
