@@ -50,7 +50,7 @@ Subagent: 前台/后台借用其他 Agent 执行子任务
 - **blurb 管理** — 动态工具与 Skill 的目录简介可见可管：`/settings/tools` 子页面四态徽标（待生成/LLM/已编辑/已过期）、行内编辑（用户编辑永不被自动覆盖）、按件/全部重生成；引擎端点 `GET /agents/:id/tool-catalog`、`POST /agents/:id/tool-blurbs/regenerate`、`PUT /tool-blurbs/:name`
 - **MCP 接入** — 经 `DATA_DIR/mcp-servers.json` 配置接入 stdio MCP server，工具以 `mcp__<server>__<tool>` 命名（64 字符封顶哈希后缀）注入 Agent 工具管线；审批 fail-closed（仅 `readOnlyHint===true` 免审批），`toolOverrides` 可按限定名本地覆盖（免审批/强制审批/`allowRemember` 放行「本会话免问」，默认禁）；调用失败自愈封顶一次（ping 探活分流 + single-flight 重连后重试），server 崩溃工具不消失（断线保注册）；单 server 失败降级（记 warn，不阻塞整体）
 - **上下文管线** — ContextPipeline L1–L6 分层组装，tiktoken 真实计数，超预算按 L5 → L4 → L6-ext → L3 自动降级；话题压缩归档（L5 摘要注入）与 L4 语义检索已接入管线（Phase 1–7 全部完成）
-- **上下文水位与换班** — 上下文用量主裁 = 估算 + 实测双轨（协议感知估算，步后 usage 实测取大）：≥70% 注入提醒、≥90% 撞顶自动产出 `[交接书]` 并换班续跑（回合绝不静默）；交接书四件套 = 三分法内容 / 足迹机械附 / 瘦身写作间 / 开工指引，`handoffMaxShifts` 保险丝（缺省 5，clamp 1-10）封顶棒数；跨连接 cancel 统一走 registry 仲裁面 + chainId 代际防旧链复活；机制细节见 [`docs/design/01-architecture.md`](docs/design/01-architecture.md)
+- **上下文水位与换班** — 上下文用量主裁 = 估算 + 实测双轨（协议感知估算，步后 usage 实测取大）：≥70% 注入提醒、≥90% 撞顶自动产出 `[交接书]` 并换班续跑（回合绝不静默）；交接书四件套 = 三分法内容 / 足迹机械附 / 瘦身写作间 / 开工指引，`handoffMaxShifts` 保险丝（缺省 5，clamp 1-10）封顶棒数；跨连接 cancel 统一走 registry 仲裁面 + chainId 代际防旧链复活；机制细节见 [`docs/design/12-runtime.md`](docs/design/12-runtime.md)（§12 §3）
 - **长期记忆** — per-Agent JSON/JSONL 文档存储（原子写）；旧话题经 LLM 压缩为摘要归档（`_compressed/`），原始消息移入归档可恢复
 - **心智系统** — SOUL.md 人格核心注入 L1；MIND.md 动态经验档案（话题压缩时 LLM 沉淀、置信度过滤、注入防御）
 - **向量记忆** — 经 Rust sidecar（HNSW）的跨会话语义检索，作为 L4 层注入上下文（相似度判准入、时间衰减只影响排序；已压缩话题原文默认排除，`importance=high` 的话题保留原文可跨档召回），需配置 embedder；sidecar 可手动运行，或在系统设置开启「自动启动向量侧车」由 engine 拉起（默认关；不运行时向量记忆静默降级，对话不受影响）
@@ -181,12 +181,13 @@ Windows 亦可直接双击根目录 `start-dev.bat`（或跑 `start-dev.ps1`）�
 |------|------|
 | [`STATUS.md`](STATUS.md) | 当前状态唯一事实来源：版本 / 质量现状 / 门禁 / 里程碑 |
 | [`NEXT_STEPS.md`](NEXT_STEPS.md) | 下一步：本期任务 / 待设计池 / 未闭环风险 / 决策记录 |
-| [`DESIGN.md`](DESIGN.md) | 设计合同：原则 / 不变量 / 11 份 § 设计文档索引 / 不做清单 |
+| [`DESIGN.md`](DESIGN.md) | 设计合同：原则 / 不变量 / 17 份 § 设计文档索引 / 不做清单 |
 | [`AGENTS.md`](AGENTS.md) | AI agent 指引（命令 / 代码地图 / 纪律 / 边界） |
 | [`CHANGELOG.md`](CHANGELOG.md) | 版本级事实（最小版） |
 | [`docs/README.md`](docs/README.md) | **四区文档地图**：status 现状 / design 设计 / legacy 历史 + 支撑材料（迷路先看这里） |
 
 > 四区入口：现状 `STATUS.md` + `docs/status/`；下一步 `NEXT_STEPS.md`；设计 `DESIGN.md` + `docs/design/`；历史 `docs/legacy/`。分区规则与索引见 [`docs/README.md`](docs/README.md)。
+> 代码区另有 3 篇随代码维护的 Markdown（不进 docs 台账）：`services/engine/src/plugins/README.md`（内部插件开发）、`packages/skills/core/SKILL.md`（内置技能定义）、`spikes/001-mcp-integration/README.md`（一次性技术验证，历史参考）。归属与阅读口径见 [`docs/README.md`](docs/README.md)「支撑材料」。
 
 ---
 

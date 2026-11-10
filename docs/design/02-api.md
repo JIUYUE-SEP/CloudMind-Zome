@@ -21,7 +21,7 @@ Engine 默认监听 `http://127.0.0.1:8848`（可用 `PORT` 环境变量修改�
 
 除 `GET /health` 与 `/ws/*`（WebSocket 握手经 `Sec-WebSocket-Protocol` 携带 token）外，**所有 REST 端点（含 `/docs`）**都要求 `Authorization: Bearer <token>`：
 
-- token 为 32 字节随机数的 hex 形态（64 位小写十六进制），自动生成并落盘 `DATA_DIR/auth-token`（`DATA_DIR` 指数据目录：`CLOUDMIND_DATA_DIR` 可覆盖、缺省 `~/.cloudmind-zome`；权限 0600）；可用环境变量 `CLOUDMIND_AUTH_TOKEN` 覆盖（原样作为期望值，不做 hex 格式校验）。文件读取失败或内容损坏会显式报错，绝不静默重建覆盖
+- token 为 32 字节随机数的 hex 形态（64 位小写十六进制），自动生成并落盘 `DATA_DIR/auth-token`（`DATA_DIR` 指数据目录：`CLOUDMIND_DATA_DIR` 可覆盖、缺省 `~/.cloudmind-zome`；**POSIX 下文件权限 0600；Windows 不支持 mode，写入失败后回退无 mode 写入，权限依赖用户目录默认 ACL**）；可用环境变量 `CLOUDMIND_AUTH_TOKEN` 覆盖（原样作为期望值，不做 hex 格式校验）。文件读取失败或内容损坏会显式报错，绝不静默重建覆盖
 - 未携带或错误 token 返回 `401`；比较为常量时间
 - WS 握手失败不以 HTTP 状态码表达：token 缺失/错误以 close code `4401` 拒连、Origin 不合法以 `4403` 拒连
 - 浏览器直开 Swagger UI 会因缺 token 得到 401——前端 dev 模式下 Nuxt dev server 经 `/api/engine-token` 自动下发 token，无需手动配置
@@ -64,7 +64,7 @@ Swagger UI 包含所有 REST 端点的摘要、标签和参数说明，可用于
 | `semanticTopK` | number | 10 | L4 注入条数上限 |
 | `semanticMinScore` | number | 0 | L4 最低**语义相似度**（0-1）。判的是相似度不是「相似度 × 时间衰减」——旧记忆不因年龄被这层过滤 |
 | `trustAllTools` | boolean | false | 全部信任开关：开启后该 agent 有审批通道时所有工具自动批准（含不可免问五工具），每次自动放行写审计事件 `trusted-auto-approve`；无审批通道仍 fail-closed |
-| `handoffMaxShifts` | number | 5 | 换班棒数保险丝（水位撞顶自动续跑上限），越界 clamp 1-10 |
+| `handoffMaxShifts` | number | 5 | 换班棒数保险丝（水位撞顶自动续跑上限）。**REST 传入须为 1-10 的整数，越界返回 400**；只有直接改 `agent.json` 写进越界值时，才在 worker 启动归一时被 clamp 到 1-10 |
 | `twoPassCompression` | boolean | false | 双程压缩开关：开启后压缩先产草稿再修订（第二程失败回退草稿，永不更差）；缺省关（灰度） |
 | `subagentNotify` | boolean | true | subagent 任务终态（completed/failed）向 owner 注入 `[系统通知]` 感知回合；notified 幂等只发一次 |
 
@@ -170,7 +170,7 @@ Swagger UI 包含所有 REST 端点的摘要、标签和参数说明，可用于
 内置工具经 `agentConfig.tools` 白名单显式授权后可用（`GET /config/tools` 返回完整清单）；傀儡上下文、蓝图等无审批/无记忆场景按工具各自 fail-closed。
 
 - `read_file` / `list_files` — 读文件、列目录（免审批）
-- `write_file` / `edit_file` / `bash` / `run_command` — 写类/执行操作（需人工审批；`run_command`/`write_file`/`edit_file` 不可本会话免问）
+- `write_file` / `edit_file` / `bash` / `run_command` — 写类/执行操作（需人工审批）
 - `dispatch_subagent` / `dispatch_subagent_batch` — 派发子任务/swarm 批量傀儡（需人工审批）
 - `skill` — 按名取技能规程正文（免审批）
 - `web_search` — Tavily 联网搜索（需人工审批，可本会话免问）
@@ -179,6 +179,8 @@ Swagger UI 包含所有 REST 端点的摘要、标签和参数说明，可用于
 - `send_private_message` — Intermind 人形间私信（免审批、审计留痕；傀儡不可用）
 - `read_private_messages` — Intermind 读全文（免审批；傀儡不可用）
 - `recall` — 回忆工具（上阁楼）：`action=topics` 浏览压缩档目录、`action=read` 按 `topicId`/`query` 取归档原文（分页 + 翻页指引，单条/总输出截断护栏；免审批、需白名单授权、傀儡硬禁；普通归档原文不经 L4 自动注入，`importance=high` 话题原文例外（2026-11-04 起经 highKept 从归档回读注入））
+
+> **不可「本会话免问」的工具共五件**（`NO_REMEMBER_TOOLS`，`packages/shared/src/constants.ts`）：`write_file` / `edit_file` / `run_command` / `dispatch_subagent` / `dispatch_subagent_batch`。这是全篇唯一维护点——`bash`、`web_search`、`generate_image` 等不在此列，可按会话放行；`tool.approval` 帧的 `remember` 语义与此同口径。
 
 ### Blueprints
 

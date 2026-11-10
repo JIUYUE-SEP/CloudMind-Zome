@@ -24,7 +24,7 @@
 | web 单测 | **40 文件 / 309 用例** |
 | sidecar | **cargo test 63 用例**（需 Rust 工具链） |
 | e2e | **Playwright 8 例**（CI 不跑，本地 `pnpm test:e2e`） |
-| 设计门禁 P0 | 通过（11 份设计文档、索引 12 行含 §0） |
+| 设计门禁 P0 | 通过（17 份设计文档、索引 18 行含 §0、代码归属 30 条） |
 | 设计门禁 P1（同提交纪律） | 通过（基线 `32e6cc3`，迁移后新提交漂移 0） |
 | 文档门禁 check-docs | 通过（零死链 / 零孤儿 / legacy 台账一致） |
 | 测试数门禁 check:test-count | 通过（engine 189/1830、web 40/309、e2e 8；sidecar 需 `--with-cargo`） |

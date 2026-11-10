@@ -9,7 +9,7 @@ supersedes: []
 superseded_by: null
 ---
 
-# 后台看护（Watchdog）：turn 级卡死检测与中断 实施前报告
+# 后台看护（Watchdog）：turn 级卡死检测与中断 实施前报告
 
 > 本文是 §5 设计合同；原则与不变量见 `DESIGN.md`，当前数字见 `STATUS.md`，历史版本见 `docs/legacy/`。
 
@@ -47,7 +47,7 @@ superseded_by: null
 
 **缺口 A：`waitForIdle` 无超时，是形态上的死循环**
 
-`agent-worker.ts:516-520`：
+`core/agent-worker.ts` 的 `AgentWorker.waitForIdle()`：
 
 ```
 async waitForIdle(): Promise<void> {
@@ -57,7 +57,7 @@ async waitForIdle(): Promise<void> {
 }
 ```
 
-10ms 轮询直到空闲。`worker-registry.ts:74` 的 `await retiring` 也在等这个 promise。turn 不结束 → 此循环永不退出 → `getOrCreate` 永久挂起 → 该 agent **全通道静默**（REST 写入、WS、scheduler、感知注入全部排在这一句后面）。
+10ms 轮询直到空闲。`worker-registry.ts` 的 `await retiring` 也在等这个 promise。turn 不结束 → 此循环永不退出 → `getOrCreate` 永久挂起 → 该 agent **全通道静默**（REST 写入、WS、scheduler、感知注入全部排在这一句后面）。
 
 **缺口 B：超时语义是总时长，且 responses/anthropic 未配置时根本没有超时**
 
@@ -81,7 +81,7 @@ async waitForIdle(): Promise<void> {
 
 **缺口 C：abort 只在步与步之间生效**
 
-`turn.ts:306-308` 的 abort 检查在 `for` 循环顶部：
+`core/react/turn.ts` 的 `runTurn` 把 abort 检查放在 `for` 循环顶部：
 
 ```
 for (; step < maxSteps && !watermarkStop; step++) {
@@ -106,7 +106,7 @@ for (; step < maxSteps && !watermarkStop; step++) {
 
 ### 2.1 落盘：半截 step 直接丢弃，不变量不动
 
-现有不变量：热存储只含**完整 step**（`turn.ts:386` `onStepAppended` 在每步末尾落盘）。
+现有不变量：热存储只含**完整 step**（`core/react/turn.ts` 主循环每步末尾调 `input.onStepAppended` 落盘）。
 
 **决策：abort 时正在进行的 step 不落盘，已落盘的完整 step 原样保留。**
 
@@ -255,7 +255,7 @@ L3 语义审查（P4 已实施，缺省关闭；现称 L2）
 
 **侦察结论（先于实施，改变了方案形状）**
 
-- `LLMProvider.chat(params)` 没有 signal 参数，`turn.ts` 的中断检查只在**步与步之间**（`step.ts:100` 是每个 event 后检查），而在途 fetch 完全不受控——中断延迟等于一次完整生成。
+- `LLMProvider.chat(params)` 没有 signal 参数，`turn.ts` 的中断检查只在**步与步之间**（`core/react/step.ts` 在每处理完一个 event 后检查 `input.signal?.aborted`），而在途 fetch 完全不受控——中断延迟等于一次完整生成。
 - 全仓 12 处 `new AbortController` 分布在 plans / blueprint / handoff / subagent / 工具内部，**WS 私聊路径一处都没有**。即：用户在界面上没有「停止生成」能力，`aborted.reason` 的 `"user"` 目前只能来自 plans/blueprint 的超时取消。
 - `resilient.ts` 对「不可重试错误」的处理是**降级到备用 provider**。若照搬 P1 的「超时判不可重试」，用户取消会触发换模型重跑——语义荒谬，必须单独拦。
 
@@ -299,7 +299,7 @@ L3 语义审查（P4 已实施，缺省关闭；现称 L2）
 补「停止生成」时写的集成测试（`ws.test.ts` 的 `turn.cancel` 用例）超时，顺藤查出根因：
 
 ```
-job.signal  ✅ agent-worker.ts:981 传给 runTurn
+job.signal  ✅ AgentWorker.processQueue 调 runTurn 时经 turnInput.signal 传入
   → turn.input.signal  ✅
   → stepInput  ❌ 构造时漏了 signal 字段
   → step.input.signal  undefined

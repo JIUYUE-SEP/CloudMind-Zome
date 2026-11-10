@@ -51,14 +51,21 @@
 
 ## 2. 术语表
 
+> **三层区分（算力）**：**算力平台** = 子系统（Provider 管理与用量记账，代码在 `services/engine/src/provider/`、`api/routes/compute.ts`）；**算力中枢** = 前端页面（`/compute`，`apps/web/pages/compute/`）；**Provider**（中文可写「算力供应商」）= 配置里的一个上游实体。讲能力/机制用前者，讲界面入口用中者，讲具体配置条目用后者——三者不互相替代，也不再新增「LLM 服务商」这类叫法。
+> **Engine 写法**：首次出现写「Engine（引擎）」，其后正文用 `engine`（与目录 `services/engine`、进程名一致）或「引擎」均可，同一篇内保持一致。
+
 | 术语 | 含义 |
 |---|---|
 | Agent / 人形 | 有 id、人格（SOUL.md）、经验档案（MIND.md）、模型与工具配置的持久实体 |
+| Engine（引擎） | `services/engine` 进程：REST/WS 接口与全部后端机制的执行体；不是指某个插件或某个页面 |
 | Job / turn | AgentWorker 队列中的一个任务 / 一次完整对话回合（可含多个 ReAct step） |
 | ContextPipeline | 每轮组装 LLM 输入的分层管线（L1/L3/L4/L5/L6-core/L6-ext） |
 | 器官（外部插件） | 用户自装纯 JS 插件（`DATA_DIR/plugins/`），可注册 `ext__` 工具、监听事件缝 |
 | 傀儡（puppet） | `dispatch_subagent` 的一次性分身：无 SOUL/MIND、记忆即弃，用主人模型与工具 |
 | 换班移交（handoff） | 水位撞顶时写交接书、自动续跑的机制 |
+| 算力平台 | 子系统的名字：Provider 增删改查、协议族选路、韧性重试、用量记账 |
+| 算力中枢 | 前端页面的名字（路由 `/compute`）：Provider 与型号的管理界面 |
+| Provider / 算力供应商 | 一个上游 LLM 服务实体：id、baseUrl、加密的 apiKey、型号表 |
 | legacy | 冻结历史区（`docs/legacy/`），只增不改 |
 
 ## 3. 不做清单（能力边界 / 承诺边界）

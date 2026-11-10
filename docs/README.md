@@ -2,7 +2,7 @@
 
 > 本目录按**文档生命周期**分四区：`status` 现状 / `next` 下一步 / `design` 设计 / `legacy` 历史。
 > 找现状读根级 `STATUS.md` 与 `docs/status/`；找待做读 `NEXT_STEPS.md`；找设计读 `DESIGN.md` 与 `docs/design/`；找历史读 `docs/legacy/`。
-> **最后对账**：2026-11-10（HEAD 基线见 STATUS；当前 docs 67 篇 + 根 6 篇 + 代码区 3 篇）
+> **最后对账**：2026-11-10（HEAD 基线见 STATUS）。篇数：docs 73 篇 + 根 6 篇 = 79 篇（门禁扫描范围），另含代码区 3 篇，合计 82 篇。链接：内联链接 180 处（179 相对 + 1 外部）零死链。台账口径：只统计显式路径引用，不计 `API.md`、`SKILL.md` 这类名称式/简写引用（它们不是路径，按名检索即可）。
 
 ## 先读
 
@@ -26,7 +26,7 @@
 | 区 | 索引 | 说明 |
 |---|---|---|
 | **status 现状** | [`status/README.md`](status/README.md) | 功能状态总表 + 3 篇参考文档（项目导览 / 看门狗调参 / DEPLOY）；不属设计合同 |
-| **design 设计** | [`../DESIGN.md`](../DESIGN.md) 的「设计树索引」 | 11 份 § 设计合同（架构 / API / 工程 / ContextPipeline / 看门狗 / Intermind / 工具目录 / blurb / sidecar / 记忆召回） |
+| **design 设计** | [`../DESIGN.md`](../DESIGN.md) 的「设计树索引」 | 17 份 § 设计合同：§1 总览与启动链 / §2 API / §3 工程 / §4–§17 一机制一篇（ContextPipeline、看护、Intermind、工具目录、blurb 策展、blurb 管理面、sidecar 自启、记忆召回、核心运行时、记忆存储与向量索引、工具系统、通信协议、配置与数据目录、错误与安全） |
 | **next 下一步** | [`../NEXT_STEPS.md`](../NEXT_STEPS.md) | 计划与未决事项；完成即迁 status，废弃则写 legacy |
 | **legacy 历史** | [`legacy/README.md`](legacy/README.md) | 冻结历史：49 篇（plans / 废止 specs / reviews / issue / phase4 报告 / 路线图快照）+ 结局台账；只增不改 |
 
@@ -39,7 +39,9 @@
 | `../services/engine/src/plugins/README.md` | 代码区插件文档（随代码维护） |
 | `../packages/skills/core/SKILL.md` | 内置技能定义（代码资产） |
 | `../spikes/001-mcp-integration/README.md` | 一次性技术验证（throwaway，历史参考） |
-| web `/changelog`（`apps/web/content/changelog.ts`） | 用户可见更新日志；与 `CHANGELOG.md` 分工：前者特性文案，后者版本事实 |
+| web `/changelog`（`apps/web/content/changelog.ts`） | 用户可见更新日志；与根 `CHANGELOG.md` 分工：前者特性文案，后者版本事实，两者不互抄 |
+
+> 上表里 `services/…`、`packages/…`、`spikes/…` 三行是**代码区 3 篇**：归属随各自代码维护，docs 侧只登记路径与用途，不计入 docs 篇数，也不上 `check-docs` 的登记/台账检查。
 
 ## 维护规则
 
@@ -59,4 +61,4 @@ node tools/check-design.mjs --history --strict   # P1 代码↔设计同提交�
 
 ## 与旧版文档的对应
 
-2026-11-10 迁移：原档案区（plans / specs / reviews）整体迁入 `docs/legacy/`；原 issues、references 目录分别并入 legacy 与 references；原《架构文档》《API》《开发指南》与 3 篇机制设计、5 篇现行 spec 统一并入 `docs/design/`（§1–§11）。旧→新路径映射见 [`legacy/README.md`](legacy/README.md)。
+2026-11-10 迁移：原档案区（plans / specs / reviews）整体迁入 `docs/legacy/`；原 issues、references 目录分别并入 legacy 与 references；原《架构文档》《API》《开发指南》与 3 篇机制设计、5 篇现行 spec 统一并入 `docs/design/`（§1–§11）。同日二次拆分：原《架构文档》§4–§9 按机制迁出为 **§12–§17**（§12 核心运行时 / §13 记忆存储与向量索引 / §14 工具系统 / §15 通信协议 / §16 配置与数据目录 / §17 错误处理、安全模型与已知限制），§1 收敛为总览 + 启动链 + 机制索引——§12–§17 是同一批机制的**机制合同**（不在原 §1 里重复维护），跨文档引用一律改指新 §。旧→新路径映射见 [`legacy/README.md`](legacy/README.md)。

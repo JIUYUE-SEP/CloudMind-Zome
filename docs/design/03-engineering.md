@@ -38,6 +38,10 @@ superseded_by: null
 pnpm install
 ```
 
+> **node_modules 布局**：本机 `node_modules` 是 **hoisted** 历史安装态（`node_modules/.modules.yaml` 的 `nodeLinker: hoisted`）。仓库**未固化** `node-linker`（无 `.npmrc`，`pnpm-workspace.yaml` 也无相关字段），所以干净环境按 pnpm 默认（isolated）布局安装，是否与已验证的 hoisted 布局等价**尚未验证**。真要走 hoisted，请自行在本地加 `node-linker=hoisted` 后再装——本仓库不带该配置。
+>
+> 没有 corepack 时 pnpm 需外置：`npx pnpm@10.33.0 install`（版本以根 `package.json` 的 `packageManager` 为准）。
+
 ### 1.3 启动开发环境
 
 ```bash
@@ -47,8 +51,23 @@ pnpm dev
 
 服务启动后：
 - 前端：`http://localhost:3000`
-- 后端 API：`http://127.0.0.1:8848`（Swagger UI：`http://127.0.0.1:8848/docs`——同属 REST 全局 Bearer 鉴权，浏览器直开会 401；带 token 访问：`curl -H "Authorization: Bearer $(cat ~/.cloudmind-zome/auth-token)" http://127.0.0.1:8848/docs`）
+- 后端 API：`http://127.0.0.1:8848`（Swagger UI：`http://127.0.0.1:8848/docs`——同属 REST 全局 Bearer 鉴权，浏览器直开会 401；带 token 访问见下）
 - WebSocket：`ws://127.0.0.1:8848/ws/:agentId?sessionId=xxx`
+
+带 token 访问 `/docs`（任选一种外壳；Windows 默认 PowerShell）：
+
+```bash
+# bash / zsh
+TOKEN=$(cat ~/.cloudmind-zome/auth-token)
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8848/docs
+```
+
+```powershell
+# PowerShell（数据目录被 CLOUDMIND_DATA_DIR 覆盖时，把路径换成 $env:CLOUDMIND_DATA_DIR\auth-token）
+$Token = (Get-Content "$env:USERPROFILE\.cloudmind-zome\auth-token" -Raw).Trim()
+Invoke-WebRequest -Uri http://127.0.0.1:8848/docs -Headers @{ Authorization = "Bearer $Token" } |
+  Select-Object StatusCode
+```
 
 > sidecar **不是必需的**：没有它向量记忆会静默降级，其余功能正常。需要语义检索时手动 `cargo run --manifest-path crates/zome-sidecar/Cargo.toml` 启动。
 
@@ -233,6 +252,11 @@ ls ~/.cloudmind-zome/agents
 # 每个 Agent 对应一个目录，内含 agent.json、messages.jsonl、memories.jsonl 等
 ```
 
+```powershell
+# PowerShell 等价
+Get-ChildItem "$env:USERPROFILE\.cloudmind-zome\agents"
+```
+
 ### 4.4 DSML 探针：实测协议族工具调用率
 
 `scripts/dsml-probe.mts`（631d09f 留档、8c3de97 更新）：复用 engine 的 provider 配置（`ConfigRepository` 读首条 provider）+ `OpenAIResponsesProvider` 适配器，带 recall 工具定义对 `deepseek-v4-flash` 连打 10 次流式调用，统计「标准 tool.call / DSML 文本 / 两者皆无」的分布（dsml-probe.mts:5-12,42-62）。历史构造模拟真机长上下文——15 轮对话 + 工具调用交互约 4K tokens（dsml-probe.mts:25-41）。
@@ -282,7 +306,7 @@ Agent 类型在 `packages/shared/src/index.ts`（`AgentConfig`）。新增字段
 2. 在 `apps/web/components/agent-edit/*.vue`（编辑器为 `AgentEditor.vue`）中添加对应 UI
 3. 更新测试
 
-> 例外：引擎侧消费的高级字段可不加 UI——`compressionModel` / `topicDetectionWindowMinutes` / `topicMessageThreshold` / `semanticSearchEnabled` / `semanticTopK` / `semanticMinScore` 目前仅在 `bootstrap.ts` 逐项透传（判空，同 `maxContextTokens` 模式），经 REST 直接写入 agent.json 生效。改 shared 后记得 `pnpm --filter @cloudmind/shared build`（engine/web 引用的是 dist）。
+> 例外：引擎侧消费的高级字段可不加 UI——`compressionModel` / `topicDetectionWindowMinutes` / `topicMessageThreshold` / `semanticSearchEnabled` / `semanticTopK` / `semanticMinScore` 目前仅在装配层 `services/engine/src/plugins/agents/index.ts` 逐项透传（判空，同 `maxContextTokens` 模式；`bootstrap.ts` 是薄组合根，不做字段映射），经 REST 直接写入 agent.json 生效。改 shared 后记得 `pnpm --filter @cloudmind/shared build`（engine/web 引用的是 dist）。
 
 ### 5.3 ContextPipeline 与话题压缩
 
@@ -418,6 +442,14 @@ find apps/web/tests -name '*.test.ts' | wc -l
 ls tests/e2e/*.spec.ts | wc -l
 ```
 
+```powershell
+# PowerShell 等价（Windows 是实际运行环境）
+(Get-ChildItem services\engine\tests -Recurse -Filter *.test.ts |
+  Where-Object Name -notlike '*.smoke.test.ts').Count
+(Get-ChildItem apps\web\tests -Recurse -Filter *.test.ts).Count
+(Get-ChildItem tests\e2e -Filter *.spec.ts).Count
+```
+
 `pnpm --filter @cloudmind/engine test:sidecar` 才跑 smoke 档（cargo build + `vitest.smoke.config.ts`）。
 
 **测试数门禁 `pnpm check:test-count`**（`tools/check-test-count.mjs`）：只认测试运行器自己产出的 JSON 报告，不数字面 `test(`（`it.each` 展开与条件跳过会让字面计数失真）。数据流：
@@ -474,19 +506,20 @@ npx playwright install chromium      # 只装 chromium 即可
 
 > 踩坑（2026-11-04）：先跑过 `pnpm build` 再跑 E2E / `pnpm dev`，web 可能起不来——`Failed to resolve import "#app-manifest"`（`.nuxt` 已被 build 重写，但 Vite 预打包缓存还是旧的），或 nitro `prepareDir` 清理 `apps/web/dist` 失败。处置：删掉 `apps/web/node_modules/.vite`、`apps/web/.nuxt`、`apps/web/dist` 三个生成物后重试（都不入 git，删了自动重建）。
 
-> 启动脚本的包管理器按 **`npm_execpath` → `corepack pnpm`** 两档解析（`scripts/start-e2e.mjs:38-44`）：仓库用 `packageManager` 固定 pnpm 版本；corepack 兜底分支仅在 Node ≤24 且已 `corepack enable` 时可用（Node ≥25 已移除 corepack），硬编码 `spawn("pnpm")` 会让 web 静默起不来（2026-11-01 review H-2）。启动期子进程秒退会立即报错并退出，不会白等 60s 超时。
+> 启动脚本的包管理器按 **`npm_execpath` → `corepack pnpm`** 两档解析（`scripts/start-e2e.mjs` 的 `resolvePnpm()`）：仓库用 `packageManager` 固定 pnpm 版本；corepack 兜底分支仅在 Node ≤24 且已 `corepack enable` 时可用（Node ≥25 已移除 corepack），硬编码 `spawn("pnpm")` 会让 web 静默起不来（2026-11-01 review H-2）。启动期子进程秒退会立即报错并退出，不会白等 60s 超时。
 
 ### 6.2 测试惯例增补（2026-08-11）
 
 - **行为级断言优于存在性断言**（598a1a1 复审确立）：断言状态机/输出行为，不断言「某函数被调用过」。范式见 `services/engine/tests/handoff/arbitration.test.ts:1-8`——V1–V5 仲裁场景驱动真实 manager/loop/registry，断言最终状态与事件序列。
-- **同模式横向扫描义务**：修一类缺陷时 grep 同模式的其他文件一并排查。教训：2db9f4c A3 给 `handoff-state.json` 加了损坏隔离（`services/engine/src/handoff/state.ts:25-47`），同模式的 `topic-state.json` 漏网——它经 `DocumentStore.readJson` 读取，JSON 损坏直接上抛（`services/engine/src/plugins/memory/document-store.ts:81-84`、`services/engine/src/memory/topic/state.ts:95-97`），已入路线图二期欠账。
+- **同模式横向扫描义务**：修一类缺陷时 grep 同模式的其他文件一并排查。教训：2db9f4c A3 给 `handoff-state.json` 加了损坏隔离（`services/engine/src/handoff/state.ts` 的加载路径），同模式的 `topic-state.json` 漏网——它经 `DocumentStore.readJson` 读取，JSON 损坏直接上抛（`services/engine/src/plugins/memory/document-store.ts` 的 `readJson`、`services/engine/src/memory/topic/state.ts` 的 `loadTopicState`），已入路线图二期欠账。
 - **turbo 偶发 flaky 复跑即绿不算失败**：全量测试偶发 tinypool `ERR_IPC_CHANNEL_CLOSED` 中止，复跑即绿，属基础设施性不稳定（`docs/legacy/reviews/2026-07-27-p2-阶段review.md:153,193`）；复跑仍红才按真失败排查。
 
 ---
 
 ## 7. 提交前检查清单
 
-- [ ] `pnpm docs:check` 全绿（设计 P0 + 链接/登记/legacy 台账）（lint + typecheck + docs check + vitest + cargo fmt/clippy/test；CI 另有依赖审计/构建/windows-test，本项 ≠ CI 全关）
+- [ ] `pnpm docs:check` 全绿（设计 P0 + 链接/登记/legacy 台账）
+- [ ] `pnpm verify` 全绿，或逐项跑过它覆盖的 8 步：lint → typecheck → docs check → vitest → 测试数门禁 → cargo fmt/clippy/test。**verify ≠ CI 全关**：它不含 `pnpm audit` / `cargo audit` / `test:coverage` / `build`，也不含 CI 的 windows-test job（全关见 `.github/workflows/ci.yml`）。cargo 三关是固定步骤、无跳过开关，因此**提交前验证以装有 Rust + protoc 为前提**
 - [ ] `pnpm lint` 通过
 - [ ] `pnpm typecheck` 通过
 - [ ] `pnpm test` 通过
@@ -498,7 +531,7 @@ npx playwright install chromium      # 只装 chromium 即可
 - [ ] Agent 列表 API 返回数据
 - [ ] 至少完成一轮私聊测试（发送消息 → Agent 回复）
 - [ ] 被修改文件的职责更清晰（或行数减少）
-- [ ] 文档已同步更新（README、API、DEPLOY、开发指南等）
+- [ ] 文档已同步更新，与 `docs/README.md`「维护规则」一致：功能/机制变更 → 同提交更新 `docs/status/` 对应篇或 `docs/design/` 对应 § 篇并刷新「最后对账/verified」；设计变更 → `docs/design/` 同提交（确无影响写 `Design: none`）；数字变更 → 只改 `STATUS.md`；计划变更 → `NEXT_STEPS.md`；完成/放弃项 → `docs/legacy/` 台账（路线图已拆入 STATUS / NEXT_STEPS / legacy，不再单独维护；根 `CHANGELOG.md` 与 web `/changelog` 按既有分工各记各的）
 
 ---
 
@@ -508,15 +541,15 @@ npx playwright install chromium      # 只装 chromium 即可
 
 日志落盘与对外错误响应的统一口径（2db9f4c A2 确立，324206c F2/F3 补齐到三协议族同口径）：
 
-1. **raw 一律截 500 并标注**：SSE 帧、流式工具参数等原始文本经 `truncateLogText`（`services/engine/src/provider/protocols/shared.ts:280-283`，超 500 字符截断并标注「已截断 N 字符」）；三个协议族同一出口——`openai-responses.ts:226`、`anthropic-messages.ts:230`、`openai-compatible-chat.ts:142-145`。
-2. **错误消息不落上游回显原文**：test-connection 失败只落 `describeUpstreamError` 的固定分类文案 + status/kind + 标识字段（文案表 `services/engine/src/api/routes/compute.ts:154-178`，日志字段 `compute.ts:430-439`），客户端 502 响应同口径（`compute.ts:440`）——上游错误体常把 Authorization/密钥回显进 message，原文进日志即泄密。Provider 对象对外输出经 `sanitizeProvider` 把 apiKey 改写为 `"***"`（`compute.ts:180-182`）。
-3. **脏帧只打 type**：WS 下发前 `sanitizeDeltaEvent` 丢弃非 string delta 的帧，warn 只带 `eventType`，不落整事件（脏 delta 可能携带超长/敏感负载，`services/engine/src/api/ws/validation.ts:71-84`）。
-4. **llm_calls 只记账目字段**：`LLMCallRecord` 仅含 id / agentId / provider / providerId / model / 三档 token / durationMs / status / error / createdAt（`services/engine/src/plugins/llm/record-calls.ts:65-78`），不含 prompt 与正文；落盘 fire-and-forget，失败仅 warn 不影响主链路（`record-calls.ts:79-81`）。
+1. **raw 一律截 500 并标注**：SSE 帧、流式工具参数等原始文本一律经 `truncateLogText`（`services/engine/src/provider/protocols/shared.ts`，超 500 字符截断并标注「已截断 N 字符」）；三个协议族同一出口——`openai-responses.ts`、`anthropic-messages.ts`、`openai-compatible-chat.ts`。
+2. **错误消息不落上游回显原文**：test-connection 失败只落 `describeUpstreamError` 的固定分类文案 + status/kind + 标识字段（文案表与判定都在 `api/routes/compute.ts` 的 `describeUpstreamError`，日志字段由该路由的 `logger.error({ errorSummary, statusCode, kind, providerId, apiMode })` 落地），客户端 502 响应同口径（同文件 `reply.status(502).send(...)`）——上游错误体常把 Authorization/密钥回显进 message，原文进日志即泄密。Provider 对象对外输出经 `sanitizeProvider` 把 apiKey 改写为 `"***"`（同文件）。
+3. **脏帧只打 type**：WS 下发前 `sanitizeDeltaEvent` 丢弃非 string delta 的帧，warn 只带 `eventType`，不落整事件（脏 delta 可能携带超长/敏感负载，`services/engine/src/api/ws/validation.ts`）。
+4. **llm_calls 只记账目字段**：`LLMCallRecord` 仅含 id / agentId / provider / providerId / model / 三档 token / durationMs / status / error / createdAt（`services/engine/src/plugins/llm/record-calls.ts` 的 `withLLMCallRecording`），不含 prompt 与正文；落盘 fire-and-forget，失败仅 warn 不影响主链路。
 
 ### 8.2 handoff 仲裁面设计准则
 
 handoff 续跑链是「loop 每连接一份 / record 全局单条目」的不对称结构（`services/engine/src/handoff/registry.ts:3-12`），跨连接共享资源的操作纪律（598a1a1 确立，8341bf7 补 R1/R2）：
 
-1. **跨连接资源操作一律走 registry 仲裁面**：`HandoffLoopRegistry` 按 agent+session 聚合所有连接的 loop，`cancel` 一次完成全局 record 取消 + 全部连接 loop 打断（`registry.ts:42-48`）；断连专用 `cancelConnection`——维度内还有其它活跃链持有者时只取消本连接资源，不触碰全局 record（`registry.ts:62-85`）。禁止直连单个 loop 的 cancel：8341bf7 R2 前 `resume_history_failed` 直连 `loop.cancel` 会漏掉其它连接，现状统一走 `context.handoffLoops.cancel`（`services/engine/src/api/ws/handler.ts:159`；REST DELETE 同入口 `services/engine/src/api/routes/handoff.ts:59`）。
+1. **跨连接资源操作一律走 registry 仲裁面**：`HandoffLoopRegistry` 按 agent+session 聚合所有连接的 loop，`cancel` 一次完成全局 record 取消 + 全部连接 loop 打断（`services/engine/src/handoff/registry.ts` 的 `cancel`）；断连专用 `cancelConnection`——维度内还有其它活跃链持有者时只取消本连接资源，不触碰全局 record（同文件 `cancelConnection`）。禁止直连单个 loop 的 cancel：8341bf7 R2 前 `resume_history_failed` 直连 `loop.cancel` 会漏掉其它连接，现状统一走 `context.handoffLoops.cancel`（WS 侧经 `handoffBridge.cancelUserMessage()`，`services/engine/src/api/ws/handler.ts`；REST DELETE 同入口，`services/engine/src/api/routes/handoff.ts` 的 `app.delete("/handoff/:id")`）。
 2. **代际识别以 record 持久化 chainId 为权威锚点**：handleBook 只放行与活跃 record chainId 相同的 book，旧链/异链迟到 book 直接拦截（`services/engine/src/handoff/resume-loop.ts:87-107`）；startResume 调度前复核 record/loop 代际与控制面权威一致（`resume-loop.ts:156-181`）；onJobDone 双重复核，旧链迟到完成 warn 记档不转移（`resume-loop.ts:217-255`）。chainId 随 record 落盘（598a1a1），重启后闩锁权威不丢；各 loop 本地 `currentChainId` 只是兼容迁移期的兜底比对（`resume-loop.ts:100-107`）。
-3. **浮空 Promise 禁令**：fire-and-forget 的 void 调用必须带 `.catch`——WS 消息串行链 `chain.then(...).catch(...)`（`handler.ts:73`）、`void handoffLoop.onJobDone(...).catch(doneErr => ...)`（`handler.ts:143-153`）、`sink.append(record).catch(...)`（`record-calls.ts:79-81`）；resume-loop 内部所有异步状态转移 try/catch 记档不 throw（`resume-loop.ts:217-281`）。浮空 reject 在 Node 里是进程级事故。
+3. **浮空 Promise 禁令**：fire-and-forget 的 void 调用必须带 `.catch`——WS 消息串行链 `chain.then(...).catch(...)`（`api/ws/handler.ts` 的 `dispatch()`）、`void this.loop.onJobDone(...).catch(doneErr => ...)`（`plugins/handoff/connection-bridge.ts`；loop 私有化后这层兜底随桥走）、`sink.append(record).catch(...)`（`plugins/llm/record-calls.ts` 的 `withLLMCallRecording`）；resume-loop 内部所有异步状态转移 try/catch 记档不 throw（`services/engine/src/handoff/resume-loop.ts` 的 `onJobDone`）。浮空 reject 在 Node 里是进程级事故。

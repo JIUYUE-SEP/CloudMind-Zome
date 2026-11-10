@@ -11,7 +11,7 @@
 | [`看门狗调参.md`](看门狗调参.md) | 看护三层阈值：参数总表、按症状查、写入方式、快照与日志读法（设计见 [`../design/05-watchdog.md`](../design/05-watchdog.md)） |
 | [`DEPLOY.md`](DEPLOY.md) | Web 部署指南（构建/运行、更新、sidecar 准备、数据兼容） |
 
-> 架构 / API / 开发指南已迁入设计合同：[§1 架构](../design/01-architecture.md)、[§2 API](../design/02-api.md)、[§3 工程](../design/03-engineering.md)。
+> 架构 / API / 开发指南已迁入设计合同：[§1 架构（总览与启动链）](../design/01-architecture.md)、[§2 API](../design/02-api.md)、[§3 工程](../design/03-engineering.md)；机制细则在 §4–§17，其中 **§12–§17 是 2026-11-10 从原《架构文档》§4–§9 按机制拆出的合同**（核心运行时 / 记忆存储 / 工具系统 / 通信协议 / 配置与数据目录 / 错误与安全），索引见 [`DESIGN.md`](../../DESIGN.md) 与 [§1 §6](../design/01-architecture.md)。
 
 ## 功能状态总表
 
@@ -23,13 +23,13 @@
 | 群聊（@mention 精确路由、@all、无 @ 广播、串行防颠倒） | 已实现 | `services/engine/src/conductor/`、`api/ws/session-handler.ts` |
 | `turn.cancel` 连接级停止生成 | 已实现 | `api/ws/handler.ts`（作用域按连接，非 agent） |
 | Agent 管理（列表 / 新建 / 编辑六子页） | 已实现 | `apps/web/pages/agents/`、`components/agent-edit/` |
-| 内置工具 15 件 + 审批 + 全链路审计 | 已实现 | `tools/builtin/index.ts`、`plugins/approval-audit/` |
+| 内置工具 + 审批 + 全链路审计 | 已实现 | `tools/builtin/index.ts`、`plugins/approval-audit/`；清单与数量见 [`§14`](../design/14-tools.md) |
 | MCP stdio 接入（自愈封顶一次 / 断线保注册 / toolOverrides） | 已实现 | `tools/mcp/` |
 | 外部插件（器官）：双清单 / `ext__` 工具 / 事件缝 | 已实现 | `plugins/external/`（无热重载，重启生效） |
 | ContextPipeline 分层组装 + 降级 | 已实现 | `context/`；设计 [`§4`](../design/04-context-pipeline.md) |
 | 话题压缩 / 归档 / 边界裁判 / 压缩前复核 | 已实现 | `memory/topic/` |
 | L4 语义检索 + 长期记忆召回对齐（high 跨档回放） | 已实现 | `context/semantic.ts`；设计 [`§11`](../design/11-memory-recall.md) |
-| 换班移交（交接书四件套 / 仲裁面 / 自动续跑） | 已实现 | `handoff/`、`core/react/handoff-book.ts`；见 [`§1`](../design/01-architecture.md) §4.3 |
+| 换班移交（交接书四件套 / 仲裁面 / 自动续跑） | 已实现 | `handoff/`、`core/react/handoff-book.ts`；见 [`§12`](../design/12-runtime.md) §3 |
 | 后台看护（心跳停滞 + 语义审查） | 已实现 | `plugins/watchdog/`；设计 [`§5`](../design/05-watchdog.md) |
 | 心智系统（SOUL / MIND / 经验沉淀 / 注入防御） | 已实现 | `mind/`、`memory/topic/compression-task.ts` |
 | Skill 系统（工具化 / hot reload / 活跃保护 / 调用记录） | 已实现 | `skills/`、`tools/builtin/skill.ts` |
@@ -38,11 +38,11 @@
 | Intermind 私信（唤醒/搭车/容量治理） | 已实现 | `intermind/`；设计 [`§6`](../design/06-intermind.md) |
 | 定时任务（cron-parser + 5s 轮询） | 已实现 | `scheduler/` |
 | 蓝图工作流（start/llm/tool/end 线性链） | 已实现 | `blueprint/` |
-| 算力平台（Provider CRUD / 协议族三模式 / 韧性 / 用量） | 已实现 | `provider/`、`api/routes/compute.ts`；见 [`§1`](../design/01-architecture.md) §6 |
+| 算力平台（Provider CRUD / 协议族三模式 / 韧性 / 用量） | 已实现 | `provider/`、`api/routes/compute.ts`；见 [`§16`](../design/16-config-and-data.md) §2 |
 | 单/多模式切换（纯前端呈现层） | 已实现 | `apps/web/stores/ui-mode.ts` |
 | 用户档案 / 心智侧写（纯前端 localStorage） | 已实现 | `apps/web/stores/user-profile.ts`、`self-image.ts` |
 | sidecar（HNSW / gRPC / supervisor / 自启唤醒，默认关） | 已实现（可选） | `crates/zome-sidecar/`、`services/engine/src/sidecar/`；设计 [`§10`](../design/10-sidecar-autostart.md) |
-| 日志（pino 多流 + 环形缓冲 + `/logs` + LogPanel） | 已实现 | `plugins/log/`、`api/routes/logs.ts`；见 [`§1`](../design/01-architecture.md) §1 |
+| 日志（pino 多流 + 环形缓冲 + `/logs` + LogPanel） | 已实现 | `plugins/log/`、`api/routes/logs.ts`；见 [`§1`](../design/01-architecture.md) §1.1 |
 | 文档体系（四区 + 门禁） | 已实现 | 根级 5 文件 + `docs/design`、`docs/status`、`docs/legacy` + `tools/` |
 | 通用限流 | 未实现 | 仅 swarm 批量派发有 429 自适应续跑 |
 | MCP Streamable HTTP / per-agent 细分 / 配置 UI | 未实现（预留） | 见 [`../../NEXT_STEPS.md`](../../NEXT_STEPS.md) 待设计池 |
