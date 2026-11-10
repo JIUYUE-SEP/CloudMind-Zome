@@ -218,12 +218,14 @@ CloudMind-Zome/
 
 ```
 DATA_DIR/
-├── config.json            # 全局配置（Provider、记忆参数；凭据加密落盘）
+├── config.json            # 全局配置（Provider；凭据加密落盘）
 ├── .master-key            # 自动生成的 AES 主密钥
 ├── blueprints.jsonl       # 蓝图定义
 ├── skills/                # 全局 Skill 目录
 └── agents/{agentId}/      # 每个 Agent 的私有工作区
     ├── agent.json         # Agent 配置
+    ├── SOUL.md            # 人格核心（默认模板可被用户自定义）
+    ├── MIND.md            # 经验档案（append-only）
     ├── messages.jsonl     # 会话消息（热存储）
     ├── messages_archived.jsonl  # 已归档消息（话题压缩后移入，可恢复）
     ├── _compressed/       # 话题压缩档（markdown + frontmatter）
@@ -231,9 +233,9 @@ DATA_DIR/
     ├── actions.jsonl      # 动作记录
     ├── llm_calls.jsonl    # LLM 调用记录
     ├── scheduler.jsonl    # 定时任务
+    ├── plans.jsonl        # Plan 持久化（重启 running 回退 pending）
     ├── files/             # 工具可读写目录
-    ├── skills/            # Agent 私有 Skill
-+
+    └── skills/            # Agent 私有 Skill
 ```
 
 ---
