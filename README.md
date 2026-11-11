@@ -165,6 +165,8 @@ pnpm test:coverage    # 覆盖率报告
 pnpm bench            # Benchmark（document-store / repositories / react）
 pnpm test:e2e         # Playwright 端到端测试（自动启动 engine + web）
 pnpm test:e2e:ui      # 同上，UI 调试模式
+pnpm docs:check       # 文档门禁：日常门禁 + 操作门禁 + 文档区检查
+node tools/check-design.mjs --history --strict   # 提交门禁（同提交纪律）
 
 # 单独操作
 pnpm --filter @cloudmind/engine test
@@ -180,13 +182,14 @@ Windows 亦可直接双击根目录 `start-dev.bat`（或跑 `start-dev.ps1`）�
 | 文档 | 内容 |
 |------|------|
 | [`STATUS.md`](STATUS.md) | 当前状态唯一事实来源：版本 / 质量现状 / 门禁 / 里程碑 |
-| [`NEXT_STEPS.md`](NEXT_STEPS.md) | 下一步：本期任务 / 待设计池 / 未闭环风险 / 决策记录 |
-| [`DESIGN.md`](DESIGN.md) | 设计合同：原则 / 不变量 / 17 份 § 设计文档索引 / 不做清单 |
+| [`NEXT_STEPS.md`](NEXT_STEPS.md) | 唯一的待办状态板：当前操作 / 排队操作 / 待设计池 |
+| [`DESIGN.md`](DESIGN.md) | 现行设计：原则 / 不变量 / 术语 / 17 份 § 设计文档索引 / 不做清单 |
 | [`AGENTS.md`](AGENTS.md) | AI agent 指引（命令 / 代码地图 / 纪律 / 边界） |
 | [`CHANGELOG.md`](CHANGELOG.md) | 版本级事实（最小版） |
-| [`docs/README.md`](docs/README.md) | **四区文档地图**：status 现状 / design 设计 / legacy 历史 + 支撑材料（迷路先看这里） |
+| [docs/legacy/completed.md](docs/legacy/completed.md) | 已完成操作登记（只增不改） |
+| [`docs/README.md`](docs/README.md) | 文档体系地图：三时间线 + 分区索引（迷路先看这里） |
 
-> 四区入口：现状 `STATUS.md` + `docs/status/`；下一步 `NEXT_STEPS.md`；设计 `DESIGN.md` + `docs/design/`；历史 `docs/legacy/`。分区规则与索引见 [`docs/README.md`](docs/README.md)。
+> 文档分三条时间线：**现在** = STATUS.md + DESIGN.md + docs/design/；**未来** = NEXT_STEPS.md（队列）+ docs/ops/（草稿）+ docs/legacy/ops/（定稿计划）；**过去** = docs/legacy/ + docs/legacy/completed.md + CHANGELOG.md。现状参考文档（部署 / 调参 / 项目导览）在 docs/status/；分区规则与阅读顺序见 [docs/README.md](docs/README.md)。
 > 代码区另有 3 篇随代码维护的 Markdown（不进 docs 台账）：`services/engine/src/plugins/README.md`（内部插件开发）、`packages/skills/core/SKILL.md`（内置技能定义）、`spikes/001-mcp-integration/README.md`（一次性技术验证，历史参考）。归属与阅读口径见 [`docs/README.md`](docs/README.md)「支撑材料」。
 
 ---

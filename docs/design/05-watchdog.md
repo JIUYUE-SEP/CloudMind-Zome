@@ -1,20 +1,14 @@
 ---
 id: 5
 title: "后台看护（心跳 + 语义审查）"
-status: 现行
-since: 2.0.0
 verified: 2026-11-10
 code: ["services/engine/src/plugins/watchdog/index.ts"]
-supersedes: []
-superseded_by: null
 ---
 
 # 后台看护（Watchdog）：turn 级卡死检测与中断 实施前报告
 
 > 本文是 §5 设计合同；原则与不变量见 `DESIGN.md`，当前数字见 `STATUS.md`，历史版本见 `docs/legacy/`。
-> 2026-11-10 对账修正：§4.1「遗留」按 P1-6 实况收窄（image-gen 已修）；§1.3 接线证据删行号与"39 处"改符号引用；§4.4 工具 `timeoutMs` 清单改为指 §14 唯一维护点；§4.4-六 补 K3 心跳不随 delta 刷新的已知限制；§4.5 二次确认日志级别改 info；删实施记录里的实测例数。
 
-> 日期：2026-11-01 | 状态：**P1–P4 全部实施完成**（见 §4.1–§4.5）
 > **只想改参数**：看 [`../看门狗调参.md`](../status/看门狗调参.md)（参数总表、按症状查、生效确认）；本文讲的是为什么这么设计。
 > 触发：`worker-registry.ts:18-21` 已登记「已知风险（设计取舍，登记不做）」，本文是对该条的风险复核与实施论证；方法参照 DeepSeek Harness《Super-agent 设计探索》§6（外部 Control Loop）。
 > 定位：**不是**新增产品功能，是补一条可靠性回路——现有系统一旦遇到 provider 流悬挂，没有任何内部机制能自愈，只能运维重启。

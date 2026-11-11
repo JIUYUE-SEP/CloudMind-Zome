@@ -1,19 +1,13 @@
 ---
 id: 14
 title: "工具系统（内置工具 / 审批 / 执行上限 / MCP / 傀儡型号）"
-status: 现行
-since: 2.0.0
 verified: 2026-11-10
 code: ["services/engine/src/tools/builtin/index.ts", "services/engine/src/tools/mcp/wrapper.ts", "services/engine/src/subagent/puppet-models.ts", "services/engine/src/tools/mcp/client-manager.ts"]
-supersedes: []
-superseded_by: null
 ---
 
 # 工具系统（内置工具 / 审批 / 执行上限 / MCP / 傀儡型号）
 
 > 本文是 §14 设计合同；总览与不变量见 [DESIGN.md](../../DESIGN.md)，当前数字见 `STATUS.md`，历史见 `docs/legacy/`。
-> 2026-11-10 对账修正：§7 补 MCP 启动期退避重试、MCP 绕过 agent 白名单特例与 task/list 已知限制；§1 `bash` 审批列补"可本会话免问"、五件清单改指 §2 唯一维护点；§2 标注 timeoutMs 声明唯一维护点；`code:` 归属补 `client-manager.ts`。
-> 2026-11-10 代码审计回填：`dispatch_subagent_batch` 的 `timeoutMs` 是计划时长而非硬上限（无总时限/clamp，429 续跑可延长），已登记为已知限制。
 
 > 拆自 §1《系统总览与启动链》原 §4.6（工具系统，2026-11-10 按机制拆分；内容不删减，只重写节内编号与跨文档引用）。
 > 一句话边界：本文管「有哪些工具、谁能用、要不要批、能跑多久」；动态工具的目录化与 blurb 见 §7《动态工具按需目录》、§8《动态工具 blurb LLM 策展》、§9《blurb 管理面 v3》，审批帧怎么走 WS 见 §15《通信协议（WebSocket / 群聊路由）》，写路径的安全判定见 §17《错误处理、安全模型与已知限制》。

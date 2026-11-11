@@ -1,20 +1,15 @@
 ---
 id: 2
 title: "REST / WebSocket 接口合同"
-status: 现行
-since: 2.0.0
 verified: 2026-11-10
 code: ["services/engine/src/api/server.ts"]
-supersedes: []
-superseded_by: null
 ---
 
 # CloudMind Zome Engine API
 
 > 本文是 §2 设计合同；原则与不变量见 `DESIGN.md`，当前数字见 `STATUS.md`，历史版本见 `docs/legacy/`。
-> 2026-11-10 对账修正：Swagger 访问口径、chat/topics 分页 clamp、maxRetries REST 边界、`§Compute` 引用、remember 动态工具限制、Provider 退役范围与 embedder/image 热更口径、stale 语义与 load_tool LRU 口径、Engine 首现写法。
 
-> 版本：2026-11-10 对账 | 覆盖全部 REST 端点 + WebSocket 帧 | 实现见 `services/engine/src/api/routes/`、`services/engine/src/api/ws/`
+> 覆盖全部 REST 端点 + WebSocket 帧 | 实现见 `services/engine/src/api/routes/`、`services/engine/src/api/ws/`
 
 Engine（引擎）默认监听 `http://127.0.0.1:8848`（可用 `PORT` 环境变量修改）。所有端点**无前缀**（直接挂在根路径下）。
 

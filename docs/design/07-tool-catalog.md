@@ -1,21 +1,14 @@
 ---
 id: 7
 title: "动态工具按需目录"
-status: 现行
-since: 2.0.0
 verified: 2026-11-10
 code: ["services/engine/src/core/dynamic-tool-loader.ts", "services/engine/src/tools/builtin/load_tool.ts"]
-supersedes: []
-superseded_by: null
 ---
 
 # 按需工具目录（Tool Catalog）设计规格——缩略常驻 + 取回即注入
 
 > 本文是 §7 设计合同；原则与不变量见 `DESIGN.md`，当前数字见 `STATUS.md`，历史版本见 `docs/legacy/`。
-> 2026-11-10 对账修正：删一次性实测 token 数字改定性；"现状机制证据"节改"实施前现状（历史锚点）"并去行号、回填现行"轮初 assemble 一次 + 步前 refreshTools 重读"口径；LRU 改取回序/MRU、刷新触发口径修正；`code:` 归属补 `load_tool`。
 
-> 版本：1.0 | 日期：2026-08-26
-> 状态：设计定案（实施 plan 另立）
 > 目标：动态工具（MCP / 外部插件）从「全量 schema 每轮常驻」改为「一行缩略目录常驻 + 模型按需取回全文后使用」，把固定上下文成本降一个数量级，功能不缩。
 
 ---

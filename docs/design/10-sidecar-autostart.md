@@ -1,22 +1,14 @@
 ---
 id: 10
 title: "sidecar 自启唤醒"
-status: 现行
-since: 2.0.0
 verified: 2026-11-10
 code: ["services/engine/src/sidecar/autostart.ts"]
-supersedes: []
-superseded_by: null
 ---
 
 # sidecar 自启唤醒设计规格（瘦身版）
 
 > 本文是 §10 设计合同；原则与不变量见 `DESIGN.md`，当前数字见 `STATUS.md`，历史版本见 `docs/legacy/`。
 
-> 2026-11-10 对账修正：决策 2 纳用探活改为 `SidecarClient.isAvailable`（含 10s 可用性缓存）；决策 4 补「运行期退出不重启」的边界与降级口径；决策 5 按平台拆开关停信号（POSIX 两段式 / Windows 单步 taskkill）；前置侦察行号改符号引用。
-
-> 版本：1.0 | 日期：2026-08-26
-> 状态：设计定案（指挥官拍板选项 1：engine 拉起 sidecar）
 > 前置侦察：`crates/zome-sidecar/src/supervisor/mod.rs` 的收编语义（`spawn_node_engine` / `read_engine_pid`）、`main.rs` 的 sidecar 父拓扑、`plugins/http/index.ts` 的 `engine.pid` 落盘
 
 ## 1. 背景

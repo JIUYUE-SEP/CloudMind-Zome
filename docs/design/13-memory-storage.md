@@ -1,19 +1,13 @@
 ---
 id: 13
 title: "记忆存储与向量索引"
-status: 现行
-since: 2.0.0
 verified: 2026-11-10
 code: ["services/engine/src/plugins/memory/document-store.ts", "services/engine/src/memory/repositories/message.ts", "services/engine/src/memory/indexer.ts", "crates/zome-sidecar/src/vector/mod.rs"]
-supersedes: []
-superseded_by: null
 ---
 
 # 记忆存储与向量索引
 
 > 本文是 §13 设计合同；总览与不变量见 [DESIGN.md](../../DESIGN.md)，当前数字见 `STATUS.md`，历史见 `docs/legacy/`。
-
-> 2026-11-10 对账修正：L4 归档排除补「`importance=high` 除外」；补 `readLines` 100MB 硬上限与四个流式读写通道；补 restore 双轨 / 同 id 去重与归档写入非幂等（K5）；§5 数值口径纳入 `code:` 归属；§4 补 `SidecarCallError` 不静默降级。
 
 > 拆自 §1《系统总览与启动链》原 §4.5（记忆系统）与 §9.1（embeddings 内存增长评估，2026-11-10 按机制拆分；内容不删减，只重写节内编号与跨文档引用）。
 > 一句话边界：本文管「记忆怎么落盘、怎么索引、怎么取回、驻留多少」；每轮怎么把这些内容组装进上下文见 §4《ContextPipeline 分层与降级》，语义召回为什么要判 similarity 而不是 score 见 §11《长期记忆召回对齐》。

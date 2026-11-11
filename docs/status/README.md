@@ -1,7 +1,6 @@
 # docs/status/ —— 现状参考文档
 
-> 本区放**现行参考/操作类文档**（不属设计合同，不在 `check-design` 的 P0/P1 范围内）；现状数字与门禁状态以 [`../../STATUS.md`](../../STATUS.md) 为准，任何数字不在本区复写。
-> 最后对账：2026-11-10
+> 本区放**现行参考/操作类文档**（可选区，不属模板门禁范围：`check-design` / `check-ops` 不校验）；现状数字与门禁状态以 [`../../STATUS.md`](../../STATUS.md) 为准，任何数字不在本区复写。最后对账：2026-11-11。
 
 ## 本区文档
 
@@ -15,7 +14,7 @@
 
 ## 功能状态总表
 
-> 只记"当前真实状态"，每条可追溯到代码或 § 设计文档；规划中的内容见 [`../../NEXT_STEPS.md`](../../NEXT_STEPS.md)，已移除的内容见 [`../legacy/README.md`](../legacy/README.md)。
+> 只记"当前真实状态"，每条可追溯到代码或 § 设计文档；待办见 [`../../NEXT_STEPS.md`](../../NEXT_STEPS.md)（含待设计池与 docs/ops 草稿），已移除的内容见 [`../legacy/README.md`](../legacy/README.md)。
 
 | 功能 | 状态 | 关键代码 / 说明 |
 |---|---|---|
@@ -43,7 +42,7 @@
 | 用户档案 / 心智侧写（纯前端 localStorage） | 已实现 | `apps/web/stores/user-profile.ts`、`self-image.ts` |
 | sidecar（HNSW / gRPC / supervisor / 自启唤醒，默认关） | 已实现（可选） | `crates/zome-sidecar/`、`services/engine/src/sidecar/`；设计 [`§10`](../design/10-sidecar-autostart.md) |
 | 日志（pino 多流 + 环形缓冲 + `/logs` + LogPanel） | 已实现 | `plugins/log/`、`api/routes/logs.ts`；见 [`§1`](../design/01-architecture.md) §1.1 |
-| 文档体系（四区 + 门禁） | 已实现 | 根级 5 文件 + `docs/design`、`docs/status`、`docs/legacy` + `tools/` |
+| 文档体系（v0.3.1 三时间线 + 日常/操作/提交门禁） | 已实现 | 根级 5 文件 + `docs/design`、`docs/ops`、`docs/legacy` + `tools/` |
 | 通用限流 | 未实现 | 仅 swarm 批量派发有 429 自适应续跑 |
 | MCP Streamable HTTP / per-agent 细分 / 配置 UI | 未实现（预留） | 见 [`../../NEXT_STEPS.md`](../../NEXT_STEPS.md) 待设计池 |
 | 公共 Skill 池 / 蓝图分支并行 / 多用户 | 未实现（规划） | 见 [`../../NEXT_STEPS.md`](../../NEXT_STEPS.md) 待设计池 |

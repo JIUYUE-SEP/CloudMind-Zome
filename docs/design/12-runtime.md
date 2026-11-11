@@ -1,19 +1,13 @@
 ---
 id: 12
 title: "核心运行时（AgentWorker / ReAct / 换班移交）"
-status: 现行
-since: 2.0.0
 verified: 2026-11-10
 code: ["services/engine/src/core/agent-worker.ts", "services/engine/src/core/react/turn.ts", "services/engine/src/handoff/registry.ts", "services/engine/src/handoff/manager.ts", "services/engine/src/handoff/state.ts", "services/engine/src/handoff/resume-loop.ts", "services/engine/src/core/react/handoff-book.ts"]
-supersedes: []
-superseded_by: null
 ---
 
 # 核心运行时（AgentWorker / ReAct / 换班移交）
 
 > 本文是 §12 设计合同；总览与不变量见 [DESIGN.md](../../DESIGN.md)，当前数字见 `STATUS.md`，历史见 `docs/legacy/`。
-
-> 2026-11-10 对账修正：补 retire 不排空压缩队列、`waitForIdle` 无超时两条已知边界；补续跑热历史窗口随棒递减（20→5）；chainId 签发时机改为「用户消息入队时签发、随 `handoff.book` 事件补标并由 `record()` 落盘」；`code:` 扩到状态机 / 续跑循环 / 交接书四件套。
 
 > 拆自 §1《系统总览与启动链》原 §4.1–§4.3（2026-11-10 按机制拆分；内容不删减，只重写节内编号与跨文档引用）。
 > 一句话边界：本文管「一个 Agent 怎么串行干活、一轮怎么循环、撞顶怎么换班」；上下文怎么组装降级见 §4《ContextPipeline 分层与降级》，看护怎么中断见 §5《后台看护（心跳 + 语义审查）》，帧怎么送出去见 §15《通信协议（WebSocket / 群聊路由）》。

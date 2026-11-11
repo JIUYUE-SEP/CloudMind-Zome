@@ -1,21 +1,14 @@
 ---
 id: 9
 title: "blurb 管理面 v3"
-status: 现行
-since: 2.0.0
 verified: 2026-11-10
 code: ["services/engine/src/core/tool-catalog-service.ts", "services/engine/src/api/routes/tool-blurbs.ts"]
-supersedes: []
-superseded_by: null
 ---
 
 # blurb 管理 v3 设计规格（瘦身版）——状态可见 + 手动重生成 + 用户编辑 + 设置子页面
 
 > 本文是 §9 设计合同；原则与不变量见 `DESIGN.md`，当前数字见 `STATUS.md`，历史版本见 `docs/legacy/`。
-> 2026-11-10 对账修正：PUT 命名空间校验改为全局口径（与 §2 一致）、端点形状统一以 §2 为单一事实源（补 `skipped`/`names ≤64`）；补 L1 生效时机；`stale` 运行时口径与 §2 对齐；`code:` 归属补 REST 路由。
 
-> 版本：1.0 | 日期：2026-08-26
-> 状态：设计定案（指挥官三项拍板：skill 也可编辑/独立子页面/页面内徽标）
 > 前置：`docs/design/08-tool-blurb.md`（v2 策展）
 
 ## 1. 目标

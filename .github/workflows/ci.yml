@@ -5,6 +5,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Install protoc
         uses: arduino/setup-protoc@v3
@@ -46,6 +48,12 @@ jobs:
 
       - name: Type check
         run: pnpm typecheck
+
+      - name: Docs gates
+        run: pnpm docs:check
+
+      - name: Commit gate (design/code same-commit discipline)
+        run: pnpm check:design:history
 
       - name: Test with coverage
         run: pnpm test:coverage

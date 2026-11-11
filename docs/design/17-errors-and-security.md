@@ -1,18 +1,13 @@
 ---
 id: 17
 title: "错误处理、安全模型与已知限制"
-status: 现行
-since: 2.0.0
 verified: 2026-11-10
 code: ["services/engine/src/provider/protocols/shared.ts", "services/engine/src/config/auth-token.ts", "services/engine/src/tools/project-paths.ts"]
-supersedes: []
-superseded_by: null
 ---
 
 # 错误处理、安全模型与已知限制
 
 > 本文是 §17 设计合同；总览与不变量见 [DESIGN.md](../../DESIGN.md)，当前数字见 `STATUS.md`，历史见 `docs/legacy/`。
-> 2026-11-10 对账修正：§2 文件系统逃逸行补 `edit_file` 实际边界（已知风险）；§2 增「不可信内容（提示注入）」与跨 Agent/第三方信任面三行；§1.1 `requestTimeout` 缺省值改指 §2/§16（本文只留「不可重试」结论）、embed 超时改指 `memory/indexer.ts` 的 `withTimeout`；§4 删 §13 驻留量化数字抄写；§5 相邻合同补 §6/§15/§10。
 
 > 拆自 §1《系统总览与启动链》原 §7（错误处理与恢复）、§8（安全模型）、§9（已知限制；其中 §9.1 embeddings 内存评估归 §13），2026-11-10 按机制拆分；内容不删减，只重写节内编号与跨文档引用。
 > 一句话边界：本文管「出错时怎么退化、谁能进来、什么不能做」；具体机制的正常路径见 §12–§16。

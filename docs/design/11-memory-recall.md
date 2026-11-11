@@ -1,19 +1,13 @@
 ---
 id: 11
 title: "长期记忆召回对齐"
-status: 现行
-since: 2.0.0
 verified: 2026-11-10
 code: ["services/engine/src/context/semantic.ts"]
-supersedes: []
-superseded_by: null
 ---
 
 # 长期记忆召回对齐设计规格
 
 > 本文是 §11 设计合同；原则与不变量见 `DESIGN.md`，当前数字见 `STATUS.md`，历史版本见 `docs/legacy/`。
-
-> 版本：1.1 | 日期：2026-11-10 | 状态：现行（8 条决策全部落地，本版按实现回填）
 
 > 实现落点（按符号检索，行号随代码漂移、本文不再抄写）：`context/semantic.ts`（`timeDecay` / `SemanticRetriever.retrieve` / 归档回读）、`context/recall.ts`（`CONFIDENCE_DROP` / `classifySimilarity`）、`context/pipeline.ts`（L4 入层的 `CONFIDENCE_DROP` 过滤）、`memory/topic/compression-task.ts`（`deleteArchivedVectorsUnlessHigh`）、`memory/topic/store.ts`（`archivedIdsByKeep` 的 `{ all, highKept }`）、`memory/repositories/message.ts`（`getByIds` 只读热存储 / `getArchivedByIds` 流式读归档）。
 
@@ -51,7 +45,7 @@ superseded_by: null
 7. **与 L5 的重叠接受**：high 话题会同时有 L5 摘要（骨架）与 L4 原文（细节）。不预设降权，先跑实际效果；若原文挤占 topK 明显，再给 high 条目 `score × 0.9`（记为后续可调项，不在本单）。
 8. **不改 Rust 侧车**：supervisor 与 HNSW 均在本次范围外。supervisor 的废弃问题另单处理。
 
-> **实现落点与 `code:` 边界**：本文 `code:` 只声明检索器 `context/semantic.ts`；准入闸门落在 §4《ContextPipeline 分层与降级》的 `context/recall.ts` / `context/pipeline.ts`，归档侧删除/回读落在 §13《记忆存储与向量索引》的 `memory/topic/compression-task.ts` / `memory/repositories/message.ts` / `memory/topic/store.ts`——按符号检索，不重复声明归属（`DESIGN.md` 的 P1 归属唯一）。
+> **实现落点与 `code:` 边界**：本文 `code:` 只声明检索器 `context/semantic.ts`；准入闸门落在 §4《ContextPipeline 分层与降级》的 `context/recall.ts` / `context/pipeline.ts`，归档侧删除/回读落在 §13《记忆存储与向量索引》的 `memory/topic/compression-task.ts` / `memory/repositories/message.ts` / `memory/topic/store.ts`——按符号检索，不重复声明归属（`code:` 归属全仓唯一，由提交门禁校验）。
 
 ## 3. 验收
 

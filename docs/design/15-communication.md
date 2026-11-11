@@ -1,18 +1,13 @@
 ---
 id: 15
 title: "通信协议（WebSocket / 群聊路由）"
-status: 现行
-since: 2.0.0
 verified: 2026-11-10
 code: ["services/engine/src/api/ws/handler.ts", "services/engine/src/api/ws/validation.ts", "services/engine/src/conductor/conductor.ts", "services/engine/src/api/ws/session-handler.ts"]
-supersedes: []
-superseded_by: null
 ---
 
 # 通信协议（WebSocket / 群聊路由）
 
 > 本文是 §15 设计合同；总览与不变量见 [DESIGN.md](../../DESIGN.md)，当前数字见 `STATUS.md`，历史见 `docs/legacy/`。
-> 2026-11-10 对账修正：`code:` 补群聊 WS 入口 `session-handler.ts`、握手校验补 token/资源 close code（指 §2）、群聊路由补 @ 匹配范围/去重/未匹配 error 帧、§3 术语统一为「人形间私信」。
 
 > 拆自 §1《系统总览与启动链》原 §5.1–§5.2（通信架构；原 §5.3 Intermind 只留一句指向 §6），2026-11-10 按机制拆分；内容不删减，只重写节内编号与跨文档引用。
 > 一句话边界：本文管「帧长什么样、谁推给谁、群聊怎么路由」；帧里的机制语义（为什么中断、交接书从哪来）见 §12《核心运行时（AgentWorker / ReAct / 换班移交）》，REST 端点合同见 §2《REST / WebSocket 接口合同》。

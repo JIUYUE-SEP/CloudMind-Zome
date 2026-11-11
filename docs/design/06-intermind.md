@@ -1,18 +1,13 @@
 ---
 id: 6
 title: "Intermind 人形间私信"
-status: 现行
-since: 2.0.0
 verified: 2026-11-10
 code: ["services/engine/src/intermind/service.ts", "services/engine/src/tools/builtin/send_private_message.ts", "services/engine/src/api/routes/intermind.ts"]
-supersedes: []
-superseded_by: null
 ---
 
 # Intermind 一期：人形间私信（设计定案 2026-08-03）
 
 > 本文是 §6 设计合同；原则与不变量见 `DESIGN.md`，当前数字见 `STATUS.md`，历史版本见 `docs/legacy/`。
-> 2026-11-10 对账修正：补 `read_private_messages` 分页/上限与私信正文上限；删不可复核的"E2E 已验证"表述；`code:` 归属补工具与 REST 路由。
 
 ## 背景与线程哲学
 

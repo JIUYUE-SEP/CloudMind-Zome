@@ -1,20 +1,14 @@
 ---
 id: 3
 title: "工程约定与开发流程"
-status: 现行
-since: 2.0.0
 verified: 2026-11-10
 code: ["package.json", "scripts/verify-local.mjs", ".github/workflows/ci.yml", "tools/check-test-count.mjs"]
-supersedes: []
-superseded_by: null
 ---
 
 # CloudMind-Zome 开发指南
 
 > 本文是 §3 设计合同；原则与不变量见 `DESIGN.md`，当前数字见 `STATUS.md`，历史版本见 `docs/legacy/`。
-> 2026-11-10 对账修正：启动链 23 插件清单补 `watchdog`；`topic-state.json` 损坏隔离改为"已修复"；Node 版本口径收窄为 22（更高版本指 STATUS 复现边界）；测试目录清单补 `tests/compute/`；§5.2 高级字段例外清单补四项并拆 `subagentNotify` 消费位；日志实现位置改指 `plugins/log/`；覆盖率目标标注"无门禁断言"；`code:` 增加 CI 与测试数门禁用例。
 
-> 版本：2.3 | 日期：2026-11-10
 > 面向开发者的快速上手和调试指南。
 
 ---
@@ -520,7 +514,7 @@ npx playwright install chromium      # 只装 chromium 即可
 
 ## 7. 提交前检查清单
 
-- [ ] `pnpm docs:check` 全绿（设计 P0 + 链接/登记/legacy 台账）
+- [ ] `pnpm docs:check` 全绿（日常门禁 + 操作门禁 + 文档区链接/登记/legacy 台账）
 - [ ] `pnpm verify` 全绿，或逐项跑过它覆盖的 8 步：lint → typecheck → docs check → vitest → 测试数门禁 → cargo fmt/clippy/test。**verify ≠ CI 全关**：它不含 `pnpm audit` / `cargo audit` / `test:coverage` / `build`，也不含 CI 的 windows-test job（全关见 `.github/workflows/ci.yml`）。cargo 三关是固定步骤、无跳过开关，因此**提交前验证以装有 Rust + protoc 为前提**
 - [ ] `pnpm lint` 通过
 - [ ] `pnpm typecheck` 通过
@@ -533,7 +527,7 @@ npx playwright install chromium      # 只装 chromium 即可
 - [ ] Agent 列表 API 返回数据
 - [ ] 至少完成一轮私聊测试（发送消息 → Agent 回复）
 - [ ] 被修改文件的职责更清晰（或行数减少）
-- [ ] 文档已同步更新，与 `docs/README.md`「维护规则」一致：功能/机制变更 → 同提交更新 `docs/status/` 对应篇或 `docs/design/` 对应 § 篇并刷新「最后对账/verified」；设计变更 → `docs/design/` 同提交（确无影响写 `Design: none`）；数字变更 → 只改 `STATUS.md`；计划变更 → `NEXT_STEPS.md`；完成/放弃项 → `docs/legacy/` 台账（路线图已拆入 STATUS / NEXT_STEPS / legacy，不再单独维护；根 `CHANGELOG.md` 与 web `/changelog` 按既有分工各记各的）
+- [ ] 文档已同步更新，与 `docs/README.md`「维护规则」一致：功能/机制变更 → 同提交更新对应 `docs/design/` § 并刷新 verified（涉 `docs/status/` 现状参考文档时同步更新）；数字变更 → 只改 `STATUS.md`；需求/计划 → 只写 `NEXT_STEPS.md`（计划草稿 `docs/ops/` → 定稿冻结 `docs/legacy/ops/`）；完成 → 同提交三件事：队列移除 / `docs/legacy/completed.md` 登记 / `CHANGELOG.md` 引用 OP
 
 ---
 

@@ -15,8 +15,9 @@
     "check:design": "node tools/check-design.mjs",
     "check:design:history": "node tools/check-design.mjs --history --strict",
     "check:docs": "node tools/check-docs.mjs",
+    "check:ops": "node tools/check-ops.mjs",
     "check:test-count": "node tools/check-test-count.mjs",
-    "docs:check": "node tools/check-design.mjs && node tools/check-docs.mjs",
+    "docs:check": "node tools/check-design.mjs && node tools/check-ops.mjs && node tools/check-docs.mjs",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui"
   },

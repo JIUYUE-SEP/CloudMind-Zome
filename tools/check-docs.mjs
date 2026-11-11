@@ -2,7 +2,7 @@
 /**
  * 文档区配套门禁（模板 check-design 的补充）：
  *   1. 链接：root + docs/ 全部 Markdown 的相对链接必须可解析（零死链）
- *   2. 登记：docs/design 每篇进 DESIGN.md 索引；docs/status 每篇进 status/README；docs/legacy 每篇进 legacy/README 台账
+ *   2. 登记：docs/design 每篇进 DESIGN.md 索引；docs/status 每篇进 status/README；docs/legacy 迁移历史每篇进 legacy/README 台账（v0.3 模型文件 completed.md 与 ops/ 除外）
  *   3. 旧路径：现行文档（root 5 文件 + docs/status + docs/design）禁止出现 docs/archive/、docs/issues/ 旧路径
  *   4. legacy 状态行：每篇首部有「状态（归档 2026-11-10）」行，结局与台账一致
  *
@@ -95,7 +95,7 @@ if (exists("docs/legacy/README.md")) {
   }
   const legacyFiles = mdFiles
     .map(relOf)
-    .filter((rel) => isLegacy(rel) && !rel.endsWith("/README.md"));
+    .filter((rel) => isLegacy(rel) && !rel.endsWith("/README.md") && rel !== "docs/legacy/completed.md" && !rel.startsWith("docs/legacy/ops/"));
   if (ledger.size !== legacyFiles.length) {
     fail(`legacy 台账 ${ledger.size} 行 ≠ legacy 文件 ${legacyFiles.length} 篇`);
   }

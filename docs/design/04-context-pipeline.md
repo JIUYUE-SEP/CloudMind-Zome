@@ -1,23 +1,16 @@
 ---
 id: 4
 title: "ContextPipeline 分层与降级"
-status: 现行
-since: 2.0.0
 verified: 2026-11-10
 code: ["services/engine/src/context/pipeline.ts", "services/engine/src/memory/topic/compressor.ts", "services/engine/src/memory/topic/queue.ts", "services/engine/src/memory/reconcile.ts", "services/engine/src/mind/mind-files.ts"]
-supersedes: []
-superseded_by: null
 ---
 
 # ContextPipeline v2 设计文档
 
 > 本文是 §4 设计合同；原则与不变量见 `DESIGN.md`，当前数字见 `STATUS.md`，历史版本见 `docs/legacy/`。
-> 2026-11-10 对账修正：§三 接口块标为设计期草案并按实现回填（assemble 返回 `AssembleResult`、`AssembleInput` 六字段、检测/压缩改指真实函数）；§九 补压缩队列退避重试/摘要注入检测降级/话题单桶限制（§9.4）、M4 合计阀与 H2 预算热更（§9.1）、去重上限（Phase 5）；Phase 7 补落盘过滤与 `mind-failed.jsonl`；删实施记录实测例数与可漂移验收数字；重复的「五、」章节顺延（现行实现口径补记改为 §九）；`code:` 扩到话题压缩/对账/MIND 五条。
-> 2026-11-10 代码审计回填：L3 实为「最近 20 条」入队窗口（ws/scheduler 口径），据此修正 `AssembleInput.history` 注释与 §9.2 档位说明（keep-15 生产不可达）；窗口是否放大列入 NEXT_STEPS 待决。
 
-> 版本：v2 | 日期：2026-07-17（2026-07-22 更新状态） | 作者：维克托（为 TS 重写整理）
 > 参考：Python 遗留实现（commit f390431^ 之前）、grok-build compaction 设计
-> 状态：**Phase 1–7 均已落地**（Phase 1 见 `docs/legacy/reviews/2026-07-17-context-pipeline-phase1-review.md`；Phase 4 于 2026-08-19 完成，实施报告 `docs/legacy/implementation-reports/context-pipeline-phase4.md`；Phase 4 的话题检测 v2 由方案 C 的 LLM 裁判/复核替代、不另建；Phase 6 为规则版基础框架，embedding 版检索未做）
+> 落地范围与已知限制：Phase 1–7 已落地（Phase 1 见 `docs/legacy/reviews/2026-07-17-context-pipeline-phase1-review.md`；Phase 4 于 2026-08-19 完成，实施报告 `docs/legacy/implementation-reports/context-pipeline-phase4.md`；Phase 4 的话题检测 v2 由方案 C 的 LLM 裁判/复核替代、不另建；Phase 6 为规则版基础框架，embedding 版检索未做）
 > 注：实现期曾短暂引入 L1.5（平台能力层），已于 2026-07-21 移除（commit `ba7f726`）；L2 @提及层因无生产者于 2026-08-18 删除（M7）。当前层列为 L1/L3/L4/L5/L6-core/L6-ext，下文涉及 L2 的现行描述均已按删除后口径标注。
 
 ---

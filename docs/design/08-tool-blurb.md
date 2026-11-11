@@ -1,21 +1,14 @@
 ---
 id: 8
 title: "动态工具 blurb LLM 策展"
-status: 现行
-since: 2.0.0
 verified: 2026-11-10
 code: ["services/engine/src/core/tool-blurb-summarizer.ts", "services/engine/src/core/tool-blurb-store.ts"]
-supersedes: []
-superseded_by: null
 ---
 
 # 工具 blurb LLM 策展设计规格（目录化 v2，瘦身版）
 
 > 本文是 §8 设计合同；原则与不变量见 `DESIGN.md`，当前数字见 `STATUS.md`，历史版本见 `docs/legacy/`。
-> 2026-11-10 对账修正：补围栏反引号消毒（`sanitizeBackticks`）与单批 ≤30 件分批/逐批重试；`code:` 归属补 blurb 存储层。
 
-> 版本：1.0 | 日期：2026-08-26
-> 状态：设计定案（指挥官逐条审过）
 > 前置：`docs/design/07-tool-catalog.md`（目录化 v1）
 
 ## 1. 目标

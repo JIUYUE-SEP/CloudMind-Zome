@@ -1,19 +1,13 @@
 ---
 id: 16
 title: "配置系统与数据目录（config.json / Provider 装配 / DATA_DIR）"
-status: 现行
-since: 2.0.0
 verified: 2026-11-10
 code: ["services/engine/src/config/repository.ts", "services/engine/src/config/crypto.ts", "services/engine/src/provider/protocols/index.ts", "services/engine/src/config/paths.ts", "services/engine/src/plugins/llm/index.ts"]
-supersedes: []
-superseded_by: null
 ---
 
 # 配置系统与数据目录（config.json / Provider 装配 / DATA_DIR）
 
 > 本文是 §16 设计合同；总览与不变量见 [DESIGN.md](../../DESIGN.md)，当前数字见 `STATUS.md`，历史见 `docs/legacy/`。
-> 2026-11-10 对账修正：config.json 补 `schemaVersion` 与装载/保存失败语义、DATA_DIR 树补 5 项、responses reasoning 数组化、`protocol()` 回落口径、anthropic cache_control/signature 表述、crypto KDF 与旧密文双布局、来源改符号引用、`code:` 补 `config/paths.ts` 与 `plugins/llm/index.ts`、Provider 退役范围。
-> 2026-11-10 代码审计回填：旧默认目录迁移的例外——显式设置 `CLOUDMIND_DATA_DIR` 时迁移直接跳过（不合并旧数据）。
 
 > 拆自 §1《系统总览与启动链》原 §6.1–§6.3（配置系统，2026-11-10 按机制拆分；内容不删减，只重写节内编号与跨文档引用）。
 > 一句话边界：本文管「配置长什么样、密钥怎么落盘、Provider 怎么装配、数据落在哪」；装配时序见 §1《系统总览与启动链》§4 启动链，SSRF 与密钥安全的取舍见 §17《错误处理、安全模型与已知限制》。

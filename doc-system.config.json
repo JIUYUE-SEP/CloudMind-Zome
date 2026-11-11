@@ -1,13 +1,20 @@
 {
-  "$comment": "CloudMind-Zome 文档体系门禁配置（模板 doc-system 适配版）。路径相对项目根目录。",
+  "$comment": "CloudMind-Zome 文档体系配置（模板 v0.3.1 适配版）。路径相对项目根目录。",
+  "template": { "version": "0.3.1", "tier": "standard", "profile": "monorepo" },
   "design": {
     "designDir": "docs/design",
     "indexFile": "DESIGN.md",
     "indexHeading": "## 设计树索引",
     "baselineFile": "docs/design/.baseline",
-    "statuses": ["草稿", "现行", "已修订", "已废弃"],
-    "selfStatus": "本文",
+    "requireCode": true,
     "codeRoots": ["services/engine/src", "apps/web", "packages/shared/src", "crates/zome-sidecar/src"],
-    "requireContinuousSectionIds": true
+    "sectionIdRule": "increasing"
+  },
+  "ops": {
+    "draftDir": "docs/ops",
+    "legacyDir": "docs/legacy/ops",
+    "queueFile": "NEXT_STEPS.md",
+    "completedFile": "docs/legacy/completed.md",
+    "maxCurrent": 1
   }
 }
