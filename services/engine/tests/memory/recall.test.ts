@@ -7,6 +7,8 @@ import { RecallService } from "../../src/memory/recall.js";
 import { writeCompressedTopic } from "../../src/memory/topic/store.js";
 import type { ChatMessageRecord } from "@cloudmind/shared";
 import type { CompressedTopic } from "../../src/memory/topic/types.js";
+import { getAgentDir } from "../../src/config/paths.js";
+import { DocumentStore } from "../../src/plugins/memory/document-store.js";
 import { restoreDataDir } from "../helpers/env.js";
 
 function msg(id: string, text: string, createdAt: string): ChatMessageRecord {
@@ -39,6 +41,14 @@ function makeTopic(
     startedAt,
     endedAt,
   };
+}
+
+/** 归档行手工追加：模拟历史遗留的重复归档行（同 id 多行） */
+async function appendArchivedRaw(record: ChatMessageRecord, agentId = "a1"): Promise<void> {
+  const store = new DocumentStore<ChatMessageRecord>(
+    path.join(getAgentDir(agentId), "messages_archived.jsonl"),
+  );
+  await store.appendLine(record);
 }
 
 describe("RecallService（上阁楼）", () => {
@@ -192,5 +202,53 @@ describe("RecallService（上阁楼）", () => {
     await seedArchived(Array.from({ length: 60 }, (_, i) => msg(`m${i}`, `部署 ${i}`, `2026-08-01T00:00:00.${String(i).padStart(3, "0")}Z`)));
     const capped = await service.readByQuery("a1", "部署", { limit: 999 });
     expect(capped.items.length).toBeLessThanOrEqual(50);
+  });
+
+  it("readByTopicId：重复归档行按消息 id 去重，total 不虚高", async () => {
+    await seedArchived([
+      msg("m1", "第一条", "2026-08-01T00:00:00.000Z"),
+      msg("m2", "第二条", "2026-08-02T00:00:00.000Z"),
+      msg("m3", "第三条", "2026-08-03T00:00:00.000Z"),
+    ]);
+    // 历史遗留重复行：同 id 在归档里出现两次（修复前 archiveAndRemove 重跑留下的）
+    await appendArchivedRaw(msg("m2", "第二条", "2026-08-02T00:00:00.000Z"));
+    await writeCompressedTopic(
+      "a1",
+      makeTopic("tp_1", "话题一", ["m1", "m2", "m3"], "2026-08-01T00:00:00.000Z", "2026-08-03T00:00:00.000Z"),
+    );
+
+    const page = await service.readByTopicId("a1", "tp_1");
+    expect(page.total).toBe(3);
+    expect(page.items.map((m) => m.id)).toEqual(["m1", "m2", "m3"]);
+
+    // 分页语义不变：limit/offset 作用在去重后的序列上
+    const paged = await service.readByTopicId("a1", "tp_1", { limit: 1, offset: 1 });
+    expect(paged.total).toBe(3);
+    expect(paged.items.map((m) => m.id)).toEqual(["m2"]);
+  });
+
+  it("readByQuery：重复归档行按 id 去重并保持分页 total 一致", async () => {
+    await seedArchived([
+      msg("m1", "部署 1", "2026-08-01T00:00:00.000Z"),
+      msg("m2", "部署 2", "2026-08-02T00:00:00.000Z"),
+      msg("m3", "部署 3", "2026-08-03T00:00:00.000Z"),
+      msg("m4", "部署 4", "2026-08-04T00:00:00.000Z"),
+      msg("m5", "部署 5", "2026-08-05T00:00:00.000Z"),
+    ]);
+    await appendArchivedRaw(msg("m2", "部署 2", "2026-08-02T00:00:00.000Z"));
+    await appendArchivedRaw(msg("m4", "部署 4", "2026-08-04T00:00:00.000Z"));
+
+    const all = await service.readByQuery("a1", "部署");
+    expect(all.total).toBe(5);
+    expect(all.items.map((m) => m.id)).toEqual(["m5", "m4", "m3", "m2", "m1"]);
+
+    const p2 = await service.readByQuery("a1", "部署", { limit: 2, offset: 2 });
+    expect(p2.total).toBe(5);
+    expect(p2.items.map((m) => m.id)).toEqual(["m3", "m2"]);
+    const p3 = await service.readByQuery("a1", "部署", { limit: 2, offset: 4 });
+    expect(p3.items.map((m) => m.id)).toEqual(["m1"]);
+    const p4 = await service.readByQuery("a1", "部署", { limit: 2, offset: 5 });
+    expect(p4.items).toEqual([]);
+    expect(p4.total).toBe(5);
   });
 });

@@ -94,7 +94,15 @@ export class RecallService {
     const ids = await readCompressedTopicMsgIds(agentId, topicId);
     if (!ids) throw new Error(`压缩档不存在：${topicId}`);
     const archived = await this.deps.getMessageRepository(agentId).getArchivedByIds(ids);
-    const ordered = [...archived].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    // K5（C1-06）：历史遗留的重复归档行（同 id 多行）在读取侧按消息 id 去重——
+    // 保留首次出现顺序（归档文件序），total 按去重后条数计，offset/limit 语义不变
+    const seen = new Set<string>();
+    const deduped = archived.filter((record) => {
+      if (seen.has(record.id)) return false;
+      seen.add(record.id);
+      return true;
+    });
+    const ordered = deduped.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     return {
       items: ordered.slice(offset, offset + limit).map(toRecallMessage),
       total: ordered.length,
@@ -103,7 +111,10 @@ export class RecallService {
 
   /**
    * 按关键词过滤归档原文（大小写不敏感），命中按时间倒序分页。
-   * 归档可能巨大：两遍流式扫描（先数总数定位窗口，再取窗口），内存 O(limit)。
+   * 归档可能巨大：两遍流式扫描（先数总数定位窗口，再取窗口），内存 O(limit) 外
+   * 另加一份去重 id 集合（见下）。
+   * K5（C1-06）：重复归档行（同 id 多行）按消息 id 去重后再计数/分页——保留首次
+   * 出现顺序；两遍扫描各用独立去重集合，口径一致（同文件同序）。
    */
   async readByQuery(
     agentId: string,
@@ -116,17 +127,27 @@ export class RecallService {
     const match = (record: ChatMessageRecord) => recordText(record).toLowerCase().includes(needle);
 
     let total = 0;
-    for await (const record of repo.listArchivedLazy()) {
-      if (match(record)) total += 1;
+    // 去重集合只存 id 字符串，峰值随归档条数增长（归档本就要全量扫描，量级同阶）；
+    // 第一遍的集合放块作用域内，进入第二遍前即可回收
+    {
+      const seen = new Set<string>();
+      for await (const record of repo.listArchivedLazy()) {
+        if (seen.has(record.id)) continue;
+        seen.add(record.id);
+        if (match(record)) total += 1;
+      }
     }
     if (total === 0 || offset >= total) return { items: [], total };
 
-    // 倒序窗口：升序流中第 [total-offset-limit, total-offset) 个命中，最后反转
+    // 倒序窗口：升序流中第 [total-offset-limit, total-offset) 个唯一命中，最后反转
     const start = Math.max(0, total - offset - limit);
     const end = total - offset;
     let index = 0;
     const page: ChatMessageRecord[] = [];
+    const seen = new Set<string>();
     for await (const record of repo.listArchivedLazy()) {
+      if (seen.has(record.id)) continue;
+      seen.add(record.id);
       if (!match(record)) continue;
       if (index >= start && index < end) page.push(record);
       index += 1;

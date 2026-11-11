@@ -5,6 +5,7 @@ import path from "node:path";
 import { MessageRepository } from "../../src/memory/repositories/message.js";
 import type { ChatMessageRecord } from "../../src/memory/repositories/types.js";
 import { getAgentDir } from "../../src/config/paths.js";
+import { DocumentStore } from "../../src/plugins/memory/document-store.js";
 import { restoreDataDir } from "../helpers/env.js";
 
 function rec(id: string, sessionId = "s1"): ChatMessageRecord {
@@ -19,6 +20,20 @@ function rec(id: string, sessionId = "s1"): ChatMessageRecord {
 
 function recAt(id: string, createdAt: string, sessionId = "s1"): ChatMessageRecord {
   return { ...rec(id, sessionId), createdAt };
+}
+
+/** 归档行手工追加：模拟「上次 archiveAndRemove 已 append、删热存储前崩溃」的残留 */
+async function appendArchivedRaw(record: ChatMessageRecord, agentId = "a1"): Promise<void> {
+  const store = new DocumentStore<ChatMessageRecord>(
+    path.join(getAgentDir(agentId), "messages_archived.jsonl"),
+  );
+  await store.appendLine(record);
+}
+
+async function readArchivedRaw(agentId = "a1"): Promise<ChatMessageRecord[]> {
+  return new DocumentStore<ChatMessageRecord>(
+    path.join(getAgentDir(agentId), "messages_archived.jsonl"),
+  ).readLines();
 }
 
 describe("MessageRepository 归档", () => {
@@ -240,4 +255,50 @@ describe("MessageRepository 归档", () => {
     const tail = await repo.listBySessionWithArchived("s1", { limit: 2 });
     expect(tail.map((m) => m.id)).toEqual(["filler", "m3"]);
   }, 60_000);
+
+  it("archiveAndRemove：归档已有同 id 行时重跑不产重复归档行（崩溃窗口重试幂等）", async () => {
+    // 崩溃窗口：archiveAndRemove 已 append 归档、mutateLines 删除热存储前进程退出。
+    // 重试时热存储原样还在、归档已有一份——写入侧必须按 id 判重，不能再 append。
+    const repo = new MessageRepository("a1");
+    await repo.append(recAt("m1", "2026-08-01T00:00:00.000Z"));
+    await repo.append(recAt("m2", "2026-08-02T00:00:00.000Z"));
+    await repo.append(recAt("m3", "2026-08-03T00:00:00.000Z"));
+    await appendArchivedRaw(recAt("m1", "2026-08-01T00:00:00.000Z"));
+    await appendArchivedRaw(recAt("m2", "2026-08-02T00:00:00.000Z"));
+
+    await repo.archiveAndRemove(["m1", "m2", "m3"]);
+
+    const archived = await readArchivedRaw();
+    expect(archived.map((m) => m.id).sort()).toEqual(["m1", "m2", "m3"]);
+    // 热存储照常清理：判重跳过写入，不代表跳过上次未完成的删除
+    expect(await repo.listBySession("s1")).toEqual([]);
+  });
+
+  it("archiveAndRemove：批内混合已归档/未归档 id，只补写缺的那部分", async () => {
+    const repo = new MessageRepository("a1");
+    await repo.append(recAt("m1", "2026-08-01T00:00:00.000Z"));
+    await repo.append(recAt("m2", "2026-08-02T00:00:00.000Z"));
+    await appendArchivedRaw(recAt("m1", "2026-08-01T00:00:00.000Z"));
+
+    await repo.archiveAndRemove(["m1", "m2"]);
+
+    const archived = await readArchivedRaw();
+    expect(archived.map((m) => m.id).sort()).toEqual(["m1", "m2"]);
+    expect(await repo.listBySession("s1")).toEqual([]);
+  });
+
+  it("archiveAndRemove：restore 双轨下同 id 再次归档，归档行不重复", async () => {
+    // restore 把归档原文写回热存储且保留归档行；该消息再次进入归档流程时
+    // 归档侧已有一份——重复 append 会在「最后防线」里留下同 id 两行。
+    const repo = new MessageRepository("a1");
+    await repo.append(recAt("m1", "2026-08-01T00:00:00.000Z"));
+    await repo.archiveAndRemove(["m1"]);
+    await repo.append(recAt("m1", "2026-08-01T00:00:00.000Z")); // restore 写回
+
+    await repo.archiveAndRemove(["m1"]);
+
+    const archived = await readArchivedRaw();
+    expect(archived.filter((m) => m.id === "m1")).toHaveLength(1);
+    expect(await repo.listBySession("s1")).toEqual([]);
+  });
 });

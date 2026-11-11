@@ -41,7 +41,7 @@ code: ["services/engine/src/context/semantic.ts"]
    - 依据：决策 6「high 话题保留更多原文引用」的兑现；
    - 代价（已知并接受）：high 话题向量永久驻留。按 10–20% 话题判 high、2000 话题/年、20 条/话题估：**4000–8000 条 ≈ 53–106MB/年**（算式与 §13《记忆存储与向量索引》§5 一致；精确口径以 §13 为准，本文不复写完整量化表）。
 5. **L4 对 high 话题放开归档排除**：归档 id 集合从扁平 `Set<string>` 扩为 `{ all, highKept }`（`archivedIdsByKeep`）；排除条件改为 `all.has(id) && !highKept.has(id)`。
-6. **归档消息可回读**：`SemanticRetriever` 取内容时，热存储 `getByIds` 取不到的 id 追加一次 `getArchivedByIds`（流式过滤读，任意归档大小可用）。热存储命中优先，归档只补缺口。
+6. **归档消息可回读**：`SemanticRetriever` 取内容时，热存储 `getByIds` 取不到的 id 追加一次 `getArchivedByIds`（流式过滤读，任意归档大小可用）。热存储命中优先，归档只补缺口。**重复归档行口径**：归档读取侧（`RecallService.readByTopicId` / `readByQuery`）按消息 id 去重、保留首次出现，分页 `total` 按去重后计——同 id 多行不重复呈现，合同细则见 §13《记忆存储与向量索引》§3「回忆工具」。
 7. **与 L5 的重叠接受**：high 话题会同时有 L5 摘要（骨架）与 L4 原文（细节）。不预设降权，先跑实际效果；若原文挤占 topK 明显，再给 high 条目 `score × 0.9`（记为后续可调项，不在本单）。
 8. **不改 Rust 侧车**：supervisor 与 HNSW 均在本次范围外。supervisor 的废弃问题另单处理。
 

@@ -50,13 +50,13 @@ code: ["services/engine/src/plugins/memory/document-store.ts", "services/engine/
 
 热存储 `messages.jsonl` 之外，话题压缩把原文归档进 `messages_archived.jsonl`；用户可见的聊天接口（`GET /chat/:agentId/messages`）跨存储读取两者（`listBySessionWithArchived`，按 createdAt 归并、limit/before 真分页）——用户看的完整历史不因压缩消失；她的上下文（L1/L3-L6 组装 / L4 的归档排除（`importance=high` 除外） / reconcile / 压缩）仍只走热存储，不受影响。
 
-`POST /agents/:id/topics/:topicId/restore` 把归档原文写回热存储且**保留归档行**（双轨各归其位）→ 跨存储读按「热存储优先」同 id 去重（`memory/repositories/message.ts` 的 P4-d 去重）；归档写入非幂等（快路径直接 append，崩溃重跑可能重复归档），recall 读取不去重，历史接口已按 P4-d 去重（NEXT_STEPS K5 口径）。
+`POST /agents/:id/topics/:topicId/restore` 把归档原文写回热存储且**保留归档行**（双轨各归其位）→ 跨存储读按「热存储优先」同 id 去重（`memory/repositories/message.ts` 的 P4-d 去重）；归档写入按消息 id 幂等（写入前先流式读一次归档、取这批 id 的已存在行，同 id 重复 append 被过滤——崩溃窗口/重跑不产重复归档行；「先写归档、后删热存储」的原子序不变），recall 读取按消息 id 去重（历史遗留重复行保留首次出现、分页 `total` 按去重后计，见本文 §3），历史接口已按 P4-d 去重。
 
 > `DATA_DIR` 完整目录树见 §16《配置系统与数据目录（config.json / Provider 装配 / DATA_DIR）》§3。
 
 ## 3. 回忆工具（recall，有损在场 + 无损可及）
 
-L5 摘要在场维持连续，归档原文经 `recall` 工具主动取回（topics 浏览记忆目录 → read 按 topicId/关键词分页读原文）——「阁楼永远在，上去要费劲（分页），她想上才上（主动调用）」；**普通**归档原文不经 L4 语义检索自动注入，`importance=high` 话题原文例外（保留向量并经 `highKept` 从归档回读，见 §11《长期记忆召回对齐》）。
+L5 摘要在场维持连续，归档原文经 `recall` 工具主动取回（topics 浏览记忆目录 → read 按 topicId/关键词分页读原文）——「阁楼永远在，上去要费劲（分页），她想上才上（主动调用）」；read 结果按消息 id 去重（同一 id 的重复归档行只保留首次出现顺序中的那一条，不重复呈现；分页 `offset`/`limit` 语义不变、`total` 按去重后条数计），**普通**归档原文不经 L4 语义检索自动注入，`importance=high` 话题原文例外（保留向量并经 `highKept` 从归档回读，见 §11《长期记忆召回对齐》）。
 
 ## 4. 跨会话语义检索
 
