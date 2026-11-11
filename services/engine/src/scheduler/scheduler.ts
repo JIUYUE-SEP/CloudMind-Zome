@@ -103,20 +103,31 @@ export class Scheduler {
 
   private async runTask(task: ScheduledTask, agentId: string): Promise<void> {
     if (this.runningTasks.has(task.id)) return;
+    // K6-b：防重标志从「触发」持有到「执行完成（onDone）」——执行期 cron 不得再入队。
+    // 原实现在 finally 里释放，只能挡住 repo.update 入队窗口内的重入，入队后到
+    // onDone 之间的整段执行期都是敞口（cron 周期 < 回合时长时会堆积排队）。
     this.runningTasks.add(task.id);
+    const releaseRunning = () => this.runningTasks.delete(task.id);
+    // onDone 是否接管释放：交给 worker 前为 false（异常/落空路径由 finally 兜底释放）；
+    // 交给 worker 后为 true（执行完成由 onDone 收尾释放，finally 不能抢）。
+    let doneWillRelease = false;
     // repo 提升到 try 外：catch 里的失败补偿（M27 重试排程）也要用它落盘
     const repo = new SchedulerRepository(agentId);
+    // K6-a：本方法所有落盘都走字段级写（nextRunAt / lastRunAt / enabled），不整行
+    // 回写触发时刻的旧快照，避免覆盖用户并发编辑的 prompt / cron / enabled。
+    // 本次推进后的 nextRunAt 留给失败补偿做 CAS 期望值（防迟到 onDone 回退时间线）。
+    let advancedNextRunAt: string | undefined;
     try {
-      // Advance schedule before execution so a long-running job does not pile
-      // up duplicate triggers while it is still in progress.
-      task.lastRunAt = new Date().toISOString();
-      task.nextRunAt = computeNextRun(task.cron);
-      if (!task.nextRunAt) {
+      // 1) 先推进下一周期（字段级落盘）：长任务不堆积重复触发、进程重启也不重复触发
+      const nextRunAt = computeNextRun(task.cron);
+      if (!nextRunAt) {
         // cron 已失效（如文件被手改）：禁用任务，而不是每个轮询周期都触发一次
-        task.enabled = false;
         logger.error(`scheduled task ${task.id} has invalid cron '${task.cron}', disabling it`);
+        await repo.updateScheduleFields(task.id, { nextRunAt: undefined, enabled: false });
+        return;
       }
-      await repo.update(task);
+      await repo.updateScheduleFields(task.id, { nextRunAt });
+      advancedNextRunAt = nextRunAt;
 
       const worker = await this.deps.getAgentWorker(agentId);
       if (!worker) {
@@ -126,6 +137,20 @@ export class Scheduler {
         return;
       }
 
+      // 2) lastRunAt 按真实开始时间落盘：job 即将交给 worker 才写（worker 缺失 /
+      //    入队失败不写，不再像旧实现那样在触发时就写成"已运行"）
+      const startedAt = new Date().toISOString();
+      await repo.updateScheduleFields(task.id, { lastRunAt: startedAt });
+
+      // 3) 入队：执行完成（onDone）才释放防重标志（K6-b）。
+      // F5：执行期结果回调——runScheduledTask 落盘后入队即返回，LLM/provider
+      // 等执行期失败只经此回调暴露。失败走与入队期 catch 同一套 M27 补偿
+      // （一次性 60s 重试额度），执行成功才重置额度。
+      // 防环：补偿只是内存态一次性额度（retriedTasks）。onDone 失败排程的补跑
+      // 若再失败，额度已耗尽，不再派生新补偿——链式重试天然有界（≤1 次）。
+      // 额度绝不能在入队成功时重置：补跑自身的入队成功会提前归还额度，
+      // 持续失败的任务将每 60s 自我续期一次，变相无限重试。
+      doneWillRelease = true;
       await worker.runScheduledTask({
         id: task.id,
         messages: [
@@ -138,18 +163,13 @@ export class Scheduler {
         ],
         sessionId: task.id,
         onEvent: () => {},
-        // F5：执行期结果回调——runScheduledTask 落盘后入队即返回，LLM/provider
-        // 等执行期失败只经此回调暴露。失败走与入队期 catch 同一套 M27 补偿
-        // （一次性 60s 重试额度），执行成功才重置额度。
-        // 防环：补偿只是内存态一次性额度（retriedTasks）。onDone 失败排程的补跑
-        // 若再失败，额度已耗尽，不再派生新补偿——链式重试天然有界（≤1 次）。
-        // 额度绝不能在入队成功时重置：补跑自身的入队成功会提前归还额度，
-        // 持续失败的任务将每 60s 自我续期一次，变相无限重试。
         onDone: (err) => {
+          // K6-b：执行完成（含 worker 退役收尾）才结束执行期；此前 cron 不能再入队
+          releaseRunning();
           if (err) {
             this.logThrottled("error", `task:${task.id}:${errKey(err)}`, { err }, `scheduled task ${task.id} execution failed`);
             // scheduleRetryOnce 内部已兜住落盘错误（只记 warn），不会 reject
-            void this.scheduleRetryOnce(task, repo);
+            void this.scheduleRetryOnce(task, repo, advancedNextRunAt);
           } else {
             this.handleTaskSuccess(task);
           }
@@ -157,10 +177,14 @@ export class Scheduler {
       });
     } catch (err) {
       this.logThrottled("error", `task:${task.id}:${errKey(err)}`, { err }, `failed to run scheduled task ${task.id}`);
+      // 入队期失败：本路径释放防重标志（worker 未接管 onDone 时不能泄漏）
+      releaseRunning();
       // 入队期失败补偿（M27），与执行期 onDone 失败共用同一套一次性重试
-      await this.scheduleRetryOnce(task, repo);
+      await this.scheduleRetryOnce(task, repo, advancedNextRunAt);
     } finally {
-      this.runningTasks.delete(task.id);
+      // 落空路径（cron 失效 / worker 缺失）与入队异常由本路径释放；已交给 worker
+      // 的路径由 onDone 释放（doneWillRelease=true），这里不能抢。
+      if (!doneWillRelease) releaseRunning();
     }
   }
 
@@ -181,15 +205,29 @@ export class Scheduler {
    * 推进，失败会让本次触发静默丢失。兜底语义 = 一次性重试：把 nextRunAt 改到
    * RETRY_DELAY_MS 后补跑一次；仍失败则放弃本次触发、等下个 cron 周期，不无限
    * 重试。enabled=false（cron 已失效被禁用）的任务不重试。
+   *
+   * K6-a：只做字段级写（只改 nextRunAt，+updatedAt），并按「本次执行推进的值」
+   * 做 CAS——迟到 onDone 不会回退已被用户改 cron / 新触发推进的 nextRunAt，也
+   * 不会覆盖 prompt / cron / enabled（旧实现用闭包捕获的旧 task 整行回写）。
    * 重试排程落盘失败只记 warn——主错误已记录，不掩盖；本方法不向外抛错。
    */
-  private async scheduleRetryOnce(task: ScheduledTask, repo: SchedulerRepository): Promise<void> {
+  private async scheduleRetryOnce(
+    task: ScheduledTask,
+    repo: SchedulerRepository,
+    advancedNextRunAt?: string,
+  ): Promise<void> {
     if (task.enabled && !this.retriedTasks.has(task.id)) {
       this.retriedTasks.add(task.id);
       try {
-        task.nextRunAt = new Date(Date.now() + RETRY_DELAY_MS).toISOString();
-        await repo.update(task);
-        logger.warn({ taskId: task.id, nextRunAt: task.nextRunAt }, `scheduled task ${task.id} failed, retrying once at ${task.nextRunAt}`);
+        const retryAt = new Date(Date.now() + RETRY_DELAY_MS).toISOString();
+        const written = await repo.updateNextRunAt(task.id, retryAt, advancedNextRunAt);
+        if (written) {
+          logger.warn({ taskId: task.id, nextRunAt: retryAt }, `scheduled task ${task.id} failed, retrying once at ${retryAt}`);
+        } else {
+          // 时间线已被用户改 cron / 新触发推进，或任务已被禁用：本次补偿作废，
+          // 不把 nextRunAt 拉回 now+60s（否则会多跑一轮）
+          logger.debug({ taskId: task.id }, `scheduled task ${task.id} retry skipped: schedule changed or task disabled`);
+        }
       } catch (updateErr) {
         logger.warn({ err: updateErr, taskId: task.id }, `scheduled task ${task.id} retry schedule persist failed`);
       }

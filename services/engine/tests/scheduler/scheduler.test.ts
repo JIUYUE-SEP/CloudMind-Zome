@@ -467,5 +467,90 @@ describe("Scheduler", () => {
     warnSpy.mockRestore();
     scheduler.stop();
   });
+
+  it("K6：重叠触发后迟到 onDone 失败——不回退 nextRunAt、不覆盖用户编辑", async () => {
+    const worker = makeWorker();
+    const runMock = worker.runScheduledTask as ReturnType<typeof vi.fn>;
+    // 模拟长回合：只记录 onDone，不立刻结束（迟到回调由用例显式触发）
+    let pendingDone: ((err?: unknown) => void) | undefined;
+    runMock.mockImplementation(async (job: { onDone?: (err?: unknown) => void }) => {
+      pendingDone = job.onDone;
+    });
+    const retrySpy = vi.spyOn(SchedulerRepository.prototype, "updateNextRunAt");
+    const scheduler = new Scheduler(makeDeps(worker));
+    const internals = scheduler as unknown as SchedulerInternals;
+    const repo = new SchedulerRepository("agent-1");
+    const task = await repo.create({
+      agentId: "agent-1",
+      description: "t1",
+      prompt: "hello",
+      cron: "0 9 * * *",
+      enabled: true,
+      nextRunAt: new Date(Date.now() - 1000).toISOString(),
+    });
+
+    await internals.runTask(task, "agent-1"); // 触发：推进 nextRunAt + 写 lastRunAt + 入队
+    expect(pendingDone).toBeTypeOf("function");
+
+    // 执行期用户经 REST（PUT 整行 update）改 prompt/cron：cron 变更会重算 nextRunAt
+    const userEdited = (await repo.get(task.id))!;
+    userEdited.prompt = "edited prompt";
+    userEdited.cron = "0 10 * * *";
+    userEdited.nextRunAt = computeNextRun("0 10 * * *");
+    await repo.update(userEdited);
+
+    // 迟到 onDone（失败）：旧实现用触发时刻的旧快照整行回写 → prompt/cron 被覆盖、
+    // nextRunAt 被拉回 now+60s。修复后只做字段级 CAS 写，两者都不发生。
+    pendingDone!(new Error("llm boom"));
+    await vi.waitFor(() => expect(retrySpy).toHaveBeenCalled(), { timeout: 2000, interval: 5 });
+    await retrySpy.mock.results[0]!.value; // 等补偿的 CAS 落盘结束再断言
+    const final = (await repo.get(task.id))!;
+    expect(final.prompt).toBe("edited prompt");
+    expect(final.cron).toBe("0 10 * * *");
+    expect(final.nextRunAt).toBe(userEdited.nextRunAt);
+    retrySpy.mockRestore();
+    scheduler.stop();
+  });
+
+  it("K6：执行期同一任务不会被 cron 重复入队（cron 周期 < 回合时长）", async () => {
+    const worker = makeWorker();
+    const runMock = worker.runScheduledTask as ReturnType<typeof vi.fn>;
+    // 模拟长回合：只记录 onDone，不立刻结束
+    let pendingDone: ((err?: unknown) => void) | undefined;
+    runMock.mockImplementation(async (job: { onDone?: (err?: unknown) => void }) => {
+      pendingDone = job.onDone;
+    });
+    const scheduler = new Scheduler(makeDeps(worker));
+    const internals = scheduler as unknown as SchedulerInternals;
+    const repo = new SchedulerRepository("agent-1");
+    const task = await repo.create({
+      agentId: "agent-1",
+      description: "t1",
+      prompt: "hello",
+      cron: "* * * * *",
+      enabled: true,
+      nextRunAt: new Date(Date.now() - 1000).toISOString(),
+    });
+
+    await internals.runTask(task, "agent-1");
+    expect(runMock).toHaveBeenCalledTimes(1);
+
+    // 回合仍在执行（onDone 未到）时把 nextRunAt 拨回过去：模拟 cron 周期已到点
+    const due = (await repo.get(task.id))!;
+    due.nextRunAt = new Date(Date.now() - 1000).toISOString();
+    await repo.update(due);
+    await internals.tick();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(runMock).toHaveBeenCalledTimes(1); // 执行期防重：cron 不会再入队
+
+    // onDone 到达（执行成功）才结束执行期；下一周期才允许再次入队
+    pendingDone!();
+    const dueAgain = (await repo.get(task.id))!;
+    dueAgain.nextRunAt = new Date(Date.now() - 1000).toISOString();
+    await repo.update(dueAgain);
+    await internals.tick();
+    await vi.waitFor(() => expect(runMock).toHaveBeenCalledTimes(2), { timeout: 2000, interval: 5 });
+    scheduler.stop();
+  });
 });
 

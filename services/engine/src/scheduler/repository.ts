@@ -39,6 +39,46 @@ export class SchedulerRepository {
     });
   }
 
+  /**
+   * K6-a：字段级调度写入——镜像更新最新行，只覆盖 lastRunAt / nextRunAt / enabled
+   * 这些调度字段（+updatedAt），绝不整行回写旧快照：避免用触发时刻的快照覆盖
+   * 用户并发编辑的 prompt / cron / enabled（REST PUT 与 scheduler 心跳并发时）。
+   * 任务不存在时抛错（与 update 同口径），由调用方 catch 记 warn。
+   */
+  async updateScheduleFields(
+    id: string,
+    fields: Partial<Pick<ScheduledTask, "lastRunAt" | "nextRunAt" | "enabled">>,
+  ): Promise<void> {
+    await this.store.mutateLines((tasks) => {
+      const index = tasks.findIndex((t) => t.id === id);
+      if (index === -1) throw new Error(`task not found: ${id}`);
+      tasks[index] = { ...tasks[index], ...fields, updatedAt: new Date().toISOString() };
+      return tasks;
+    });
+  }
+
+  /**
+   * K6-a：重试排程专用——只改 nextRunAt（+updatedAt），并做 CAS：
+   * - 落盘 nextRunAt 已不是本次执行推进的值（用户改 cron 重算、或新触发已推进）
+   *   → 跳过：迟到 onDone 不回退时间线、不多跑一轮；
+   * - 任务已被用户禁用 → 跳过（禁用后不再排补跑）。
+   * 返回是否真的写入。
+   */
+  async updateNextRunAt(id: string, nextRunAt: string, expectedNextRunAt?: string): Promise<boolean> {
+    let written = false;
+    await this.store.mutateLines((tasks) => {
+      const index = tasks.findIndex((t) => t.id === id);
+      if (index === -1) throw new Error(`task not found: ${id}`);
+      const current = tasks[index];
+      if (!current.enabled) return tasks;
+      if (expectedNextRunAt !== undefined && current.nextRunAt !== expectedNextRunAt) return tasks;
+      tasks[index] = { ...current, nextRunAt, updatedAt: new Date().toISOString() };
+      written = true;
+      return tasks;
+    });
+    return written;
+  }
+
   async delete(id: string): Promise<void> {
     await this.store.mutateLines((tasks) => tasks.filter((t) => t.id !== id));
   }
