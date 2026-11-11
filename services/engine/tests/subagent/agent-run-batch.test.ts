@@ -271,3 +271,37 @@ describe("M23 限流恢复退出与退避封顶", () => {
     expect(attemptSignals.every((s) => s.aborted)).toBe(true);
   });
 });
+
+describe("K1 429 续跑上限", () => {
+  it("两个任务持续 429：达上限后各自 failed，run() 在有限次重试内 settle，无残留定时器", async () => {
+    vi.useFakeTimers();
+    const launcher = makeLauncher(() =>
+      Promise.reject(Object.assign(new Error("rate limited"), { status: 429 })),
+    );
+    const promise = new AgentRunBatch(launcher, [task("a", 0), task("b", 1)]).run();
+
+    // 8 次续跑的退避序列 3+6+12+24+30×4 ≈ 165s；推进 600s 足以覆盖全部回队重试
+    await vi.advanceTimersByTimeAsync(600_000);
+    const results = await promise;
+
+    expect(results).toHaveLength(2);
+    expect(results.every((r) => r.status === "failed")).toBe(true);
+    // 上限 8 次续跑：每任务最多 1 次 spawn + 8 次 retry（另一任务可能走「末位不重排」）
+    expect(launcher.retries.length).toBeGreaterThanOrEqual(8);
+    expect(launcher.retries.length).toBeLessThanOrEqual(2 * 8);
+    expect(vi.getTimerCount()).toBe(0); // 批次 settle 后无残留定时器
+  });
+
+  it("达上限的 error 文案含上限次数（可排障）", async () => {
+    vi.useFakeTimers();
+    const launcher = makeLauncher(() =>
+      Promise.reject(Object.assign(new Error("rate limited"), { status: 429 })),
+    );
+    const promise = new AgentRunBatch(launcher, [task("a", 0), task("b", 1)]).run();
+    await vi.advanceTimersByTimeAsync(600_000);
+    const results = await promise;
+    expect(
+      results.some((r) => r.status === "failed" && r.error?.includes("限流续跑已达上限 8 次")),
+    ).toBe(true);
+  });
+});

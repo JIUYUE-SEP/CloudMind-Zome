@@ -25,7 +25,7 @@ code: ["services/engine/src/tools/builtin/index.ts", "services/engine/src/tools/
 | `bash` | `builtin/bash.ts` | 是（可本会话免问） | 白名单命令，禁 shell 元字符与脚本执行 |
 | `run_command` | `builtin/run_command.ts` | 是（不可免问） | **无沙箱**任意 shell，timeout 上限 600s |
 | `dispatch_subagent` | `builtin/dispatch_subagent.ts` | 是（不可免问） | 借用其他 Agent（delegate）或派一次性傀儡分身（puppet）执行子任务（前台/后台；后台任务持久化、lost 语义、输出双轨、可 resume）；kind=puppet 可选 `puppetModel` 型号——persona 片段注入傀儡基础设定、推荐工具白名单按交集窄化（型号不存在/交集为空返回明确错误） |
-| `dispatch_subagent_batch` | `builtin/dispatch_subagent_batch.ts` | 是（不可免问） | swarm 批量派发：模板 × ≤16 items 全傀儡（无审批桥接，写类 fail-closed）；burst 坡道 + 429 限流自适应续跑；结果 XML 原位聚合 |
+| `dispatch_subagent_batch` | `builtin/dispatch_subagent_batch.ts` | 是（不可免问） | swarm 批量派发：模板 × ≤16 items 全傀儡（无审批桥接，写类 fail-closed）；burst 坡道 + 429 限流自适应续跑（有限次：单任务最多续跑 8 次，3s×2ⁿ 退避、30s 封顶；达上限按 failed 终局，批次必然 settle）；结果 XML 原位聚合 |
 | `skill` | `builtin/skill.ts` | 否（只读） | 按名取技能规程正文（SKILL.md 原样）；不存在返回可用列表（fail-closed）；调用记录落 skill-history.jsonl |
 | `web_search` | `builtin/web-search.ts` | 是（可本会话免问） | Tavily 联网搜索（`tavilyApiKey` 来自系统设置），返回 title/url/content 紧凑列表（content 截断 ~500 字符、总输出 ≤ ~4000 字符）；未配置 key 时返回明确错误；10s 超时 |
 | `generate_image` | `builtin/generate_image.ts` | 是（可本会话免问） | 调用生图 Provider 生成图片并落盘 `files/images/`（url 结果 15s 下载 / 20MB 上限 / png/jpeg/webp/gif 白名单；data/base64 直接解码写盘；下载失败回退 `persisted:false` + `sourceUrl`；未配置生图 provider 返回配置指引） |
@@ -52,7 +52,7 @@ agent 级开关，缺省 `false`（安全默认）。开启后该 agent 的需�
 
 ## 6. 写入限制
 
-`write_file` 通过路径解析限制只能写入工作区 `files/` 子目录；`write_file`/`edit_file` 共同保护 `agent.json`、`messages.jsonl`、`scheduler.jsonl`、`memories.jsonl`、`actions.jsonl`、`config.json`、`.master-key` 等关键文件。
+`write_file` 通过路径解析限制只能写入工作区 `files/` 子目录；`write_file`/`edit_file` 共同保护 `agent.json`、`messages.jsonl`、`scheduler.jsonl`、`memories.jsonl`、`actions.jsonl`、`config.json`、`.master-key`、`messages_archived.jsonl`、`llm_calls.jsonl`、`topic-state.json`、`handoff-state.json` 等关键文件（归档最后防线、用量审计、话题对账与换班控制面同样拒改）。
 
 ## 7. MCP 工具（`tools/mcp/`）
 

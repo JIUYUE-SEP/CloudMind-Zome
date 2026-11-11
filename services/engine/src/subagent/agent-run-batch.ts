@@ -96,6 +96,9 @@ const RATE_LIMIT_EXIT_SUCCESS_STREAK = 3;
 const RATE_LIMIT_CAPACITY_SHRINK_INTERVAL_MS = 2000;
 const RATE_LIMIT_CAPACITY_RECOVERY_INTERVAL_MS = 3 * 60 * 1000;
 const RATE_LIMIT_SUSPENDED_REASON = "Provider rate limit; subagent requeued for retry.";
+// K1（C3-01）：单任务限流续跑上限——429 持续时达上限写 failed 终局，批次必然 settle
+// （≥2 任务互等时不再无限回队）；与既有退避常量同源，≈3+6+12+24+30×4 秒量级
+const RATE_LIMIT_MAX_RETRIES = 8;
 
 const AGENT_SWARM_MAX_CONCURRENCY_ENV = "ZOME_SWARM_MAX_CONCURRENCY";
 
@@ -435,6 +438,18 @@ export class AgentRunBatch {
 
   private requeueRateLimited(attempt: ActiveAttempt, agentId: string): void {
     const state = attempt.state;
+    if (state.retryCount >= RATE_LIMIT_MAX_RETRIES) {
+      // K1（C3-01）：与「末位不重排」同构——达上限即终局失败、不再回队；
+      // handleAttemptOutcome 随后无条件 schedule()，最后一个任务达上限时批次立即 settle
+      this.results[state.index] = {
+        task: state.task,
+        agentId,
+        status: "failed",
+        state: "started",
+        error: `${RATE_LIMIT_SUSPENDED_REASON}（限流续跑已达上限 ${RATE_LIMIT_MAX_RETRIES} 次）`,
+      };
+      return;
+    }
     state.agentId = agentId;
     state.retryAgentId = agentId;
     this.launcher.suspended?.({
