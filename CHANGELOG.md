@@ -8,5 +8,6 @@
 
 - **文档体系 v0.3.1**：升级到模板 v0.3.1 模型——设计文档去状态化（front-matter 只留 id/title/verified/code；DESIGN 索引四列）、新增 OP 操作队列（docs/ops 草稿 → docs/legacy/ops 定稿冻结 → NEXT_STEPS 排队 → docs/legacy/completed.md 完成登记）、门禁拆为日常门禁 + 操作门禁 + 提交门禁（OP-0001）。
 - **门禁**：check-design.mjs 升 v0.3（四列索引 / § 空号语义 / 批量提交门禁）；新增 check-ops.mjs；check-docs.mjs 适配 v0.3 legacy 模型；CI 增加文档门禁与提交门禁步骤。
+- **代码修复批次 1（OP-0002）**：K12 设置弹窗保存不再覆盖 `sidecarAutoStart`；K11 `turn.end` 单发守卫；K3 心跳随流式 delta 节流刷新；K5 归档写入幂等 + recall 按 id 去重；K6 scheduler 字段级写入 + 执行期防重；K1 swarm 429 续跑上限 8 次；K9-B `PROTECTED_FILES` 扩到 11 名（K15 为文档项已回填）。7 项独立提交，新增 17 例 engine 测试 + 4 例 web 测试。
 - **历史整理**：原 `docs/archive` 迁入 `docs/legacy`（49 篇，逐篇标结局）；原 `docs/status/README.md` 拆分进 `STATUS` / `NEXT_STEPS` / `docs/legacy/README.md` 后整篇留档。
-- **测试**：沿用 2026-11-05 实测（engine 1830 用例 / web 309 / cargo 63 / e2e 8），本版未复跑。
+- **测试**：2026-11-12 全量复跑——engine 189 文件 / 1847 用例（1846 通过 / 1 跳过）、web 41 文件 / 313 用例（Node 26 下 31 例既有环境失败，见 STATUS「复现边界」）、e2e 8 例。
