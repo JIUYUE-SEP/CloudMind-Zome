@@ -329,6 +329,14 @@ export interface TurnTrace {
 const TRACE_MAX_STEPS = 6;
 const TRACE_STEP_TEXT_LIMIT = 240;
 const TRACE_GOAL_LIMIT = 600;
+/**
+ * 流式 delta 刷新心跳的节流窗口（OP-0002 K3）。
+ *
+ * 单步内持续吐 token 没有 step 边界也没有工具起止——不把 delta 算进展的话，
+ * 单步连续生成超过停滞阈值的合法长回答会被看护整回合打断。节流是为了避免
+ * 每条 token 都写一次心跳（高频写共享对象没有意义，只影响判定精度）。
+ */
+const DELTA_HEARTBEAT_THROTTLE_MS = 5_000;
 
 function clipText(text: string, limit: number): string {
   const normalized = text.replace(/\s+/g, " ").trim();
@@ -874,6 +882,9 @@ export class AgentWorker {
     // 成功 turn 的 indexTurnMessages 抛错落进 catch）。异常 turn（runTurn 未走到
     // 成功路径）仍按原语义并入。
     let turnAppended = false;
+    // OP-0002 K11：runTurn 是否已经发出 turn.end。catch 补帧前必须判它——
+    // 收尾段（runTurn 返回之后）抛错时回复其实已完成，不能再补第二帧。
+    let turnEndEmitted = false;
     const sessionId = job.sessionId || this.config.agentId;
     try {
       // 排队期间已被外部取消（如 subagent 前台超时）的 job 直接跳过。
@@ -1257,47 +1268,75 @@ export class AgentWorker {
       };
 
       logger.debug(`[agent-worker] before runTurn, messages: ${messages.length} tools: ${toolDescriptions.length}`);
-      const result = await runTurn(turnInput, job.onEvent);
+      // OP-0002（K11 + K3）：给 runTurn 的 emit 包一层——
+      //  K11：记录 turn.end 是否已由 runTurn 发出，catch 只在未发出时补帧（杜绝双发）；
+      //  K3：流式 delta 也是实质进展（单步内连续吐 token 没有 step 边界），按节流
+      //      刷新心跳 lastActivityAt；只动它，不动 stepCount / trace（那两个只由
+      //      step 边界维护，否则观测语义会漂）。
+      let lastDeltaHeartbeatAt = 0;
+      const emitToJob = (event: LLMEvent): void => {
+        if (event.type === "turn.end") turnEndEmitted = true;
+        if (
+          (event.type === "text.delta" || event.type === "thinking.delta") &&
+          this.heartbeat !== null
+        ) {
+          const at = Date.now();
+          if (at - lastDeltaHeartbeatAt >= DELTA_HEARTBEAT_THROTTLE_MS) {
+            lastDeltaHeartbeatAt = at;
+            this.heartbeat.lastActivityAt = at;
+          }
+        }
+        job.onEvent(event);
+      };
+      const result = await runTurn(turnInput, emitToJob);
       logger.debug(`[agent-worker] after runTurn, appended: ${result.appended.length}`);
 
-      // 水位撞顶 = 换班移交：交接书消息载体已随 onStepAppended 落历史；
-      // 这里补发 handoff.book 事件，ws 层续跑循环据此写控制面并调度下一棒
-      if (result.handoffBook) {
-        const bookText = result.handoffBook.content
-          .filter((c) => c.type === "text")
-          .map((c) => c.text)
-          .join("");
-        job.onEvent({
-          type: "handoff.book",
-          shift: result.handoffShift ?? 1,
-          maxShifts: result.handoffMaxShifts ?? this.handoffMaxShifts,
-          used: result.watermarkUsed ?? 0,
-          window: result.watermarkWindow ?? 0,
-          bookMessageId: result.handoffBook.id,
-          bookText,
-        });
-      }
-
-      // 持久化已在 runTurn 内按 step 完成（onStepAppended），此处不再重复 append。
-
-      turnAppended = true;
-      if (!job.ephemeral) {
-        // turn 消息并入当前话题；达到数量阈值则关闭并送压缩
-        const closedByCount = this.topicTracker.onTurnAppended(result.appended, sessionId);
-        if (closedByCount) {
-          closedByCount.usedSkills = this.drainTopicSkills();
-          await this.enqueueCompression(closedByCount);
+      // OP-0002 K11：runTurn 成功返回即「回复已完成」。收尾段（handoff.book
+      // 事件回调、话题并入/压缩、状态落盘、向量索引）任一失败都不改变这个
+      // 语义——本地 try/catch 降级为 warn，不让它落进外层 catch（否则会补发
+      // 错误气泡/第二帧，还会把已完成的回合误报成 job 失败）。
+      try {
+        // 水位撞顶 = 换班移交：交接书消息载体已随 onStepAppended 落历史；
+        // 这里补发 handoff.book 事件，ws 层续跑循环据此写控制面并调度下一棒
+        if (result.handoffBook) {
+          const bookText = result.handoffBook.content
+            .filter((c) => c.type === "text")
+            .map((c) => c.text)
+            .join("");
+          job.onEvent({
+            type: "handoff.book",
+            shift: result.handoffShift ?? 1,
+            maxShifts: result.handoffMaxShifts ?? this.handoffMaxShifts,
+            used: result.watermarkUsed ?? 0,
+            window: result.watermarkWindow ?? 0,
+            bookMessageId: result.handoffBook.id,
+            bookText,
+          });
         }
-        // 话题状态落盘（P1-2，turn 终点）
-        await this.persistTopicState();
-        // 回合结束：攒够 6 轮则异步挂起一次 LLM 裁判（不阻塞主流程）
-        this.maybeRunTopicJudge();
 
-        // 向量索引（fire-and-forget）：本轮的用户输入与新增回复。
-        // 与检索同开关：semanticSearch.enabled=false 时连索引成本也免去。
-        // 保持 turn 级（P1-6）：索引每条消息一次 embed + sidecar upsert，step 级
-        // 不会减少调用次数。异常 turn 的已落盘消息同样索引（Minor-3，见 catch）
-        this.indexTurnMessages([...(lastUser ? [lastUser] : []), ...result.appended]);
+        // 持久化已在 runTurn 内按 step 完成（onStepAppended），此处不再重复 append。
+
+        turnAppended = true;
+        if (!job.ephemeral) {
+          // turn 消息并入当前话题；达到数量阈值则关闭并送压缩
+          const closedByCount = this.topicTracker.onTurnAppended(result.appended, sessionId);
+          if (closedByCount) {
+            closedByCount.usedSkills = this.drainTopicSkills();
+            await this.enqueueCompression(closedByCount);
+          }
+          // 话题状态落盘（P1-2，turn 终点）
+          await this.persistTopicState();
+          // 回合结束：攒够 6 轮则异步挂起一次 LLM 裁判（不阻塞主流程）
+          this.maybeRunTopicJudge();
+
+          // 向量索引（fire-and-forget）：本轮的用户输入与新增回复。
+          // 与检索同开关：semanticSearch.enabled=false 时连索引成本也免去。
+          // 保持 turn 级（P1-6）：索引每条消息一次 embed + sidecar upsert，step 级
+          // 不会减少调用次数。异常 turn 的已落盘消息同样索引（Minor-3，见 catch）
+          this.indexTurnMessages([...(lastUser ? [lastUser] : []), ...result.appended]);
+        }
+      } catch (err) {
+        logger.warn({ err: err }, "[agent-worker] turn 收尾段失败（回复已完成，降级为 warn）");
       }
     } catch (err) {
       jobError = err;
@@ -1327,20 +1366,29 @@ export class AgentWorker {
         this.indexTurnMessages([...(lastUser ? [lastUser] : []), ...stepPersisted]);
       }
       // abort 是用户主动中断（正常操作），不刷错误气泡；其余异常保留错误文本
-      if (abortReason === undefined) {
-        job.onEvent({ type: "text.delta", delta: `\nError: ${String(err)}` });
+      // OP-0002 K11：只有 runTurn 尚未发出终帧时才补帧/刷错误文本。runTurn 正常
+      // 返回后收尾段已改用本地 try/catch 降级，能带 `turnEndEmitted=true` 走到
+      // 这里的只剩「runTurn 内部发了终帧之后才抛错」的极端路径——回复已完成，
+      // 再补帧会双发、再刷错误会在已结束的回合上另开气泡。
+      if (turnEndEmitted) {
+        logger.warn({ err: err }, "[agent-worker] runTurn 已发 turn.end 后抛错（不补帧、不刷错误气泡）");
+      } else {
+        if (abortReason === undefined) {
+          job.onEvent({ type: "text.delta", delta: `\nError: ${String(err)}` });
+        }
+        // P3-1（功能 M2）：异常路径补终帧。turn.end 的主发出点在 runTurn 正常
+        // 退出，provider/工具抛错、abort 都走不到，前端"生成中"永锁。
+        // 语义：turn.end = 本轮生成终止（含异常终止）；单发由 runTurn 的 emit
+        // 包装上的 `turnEndEmitted` 标记保证（K11：不再只依赖"能进 catch 说明
+        // runTurn 未发出"的口头约定）。前端私聊（chat.ts onTurnEnd 复位
+        // isStreaming）与群聊（useGroupChatStream closeSlot）现有逻辑直接生效。
+        // 2026-11-01 P2：中断时附 aborted.reason；正常结束帧形状保持不变。
+        job.onEvent(
+          abortReason !== undefined
+            ? { type: "turn.end", aborted: { reason: abortReason } }
+            : { type: "turn.end" },
+        );
       }
-      // P3-1（功能 M2）：异常路径补终帧。turn.end 唯一发出点在 runTurn 正常
-      // 退出，provider/工具抛错、abort 都走不到，前端"生成中"永锁。
-      // 语义：turn.end = 本轮生成终止（含异常终止）；能进 catch 说明 runTurn
-      // 未发出，不存在双发；前端私聊（chat.ts onTurnEnd 复位 isStreaming）与
-      // 群聊（useGroupChatStream closeSlot）现有逻辑直接生效。
-      // 2026-11-01 P2：中断时附 aborted.reason；正常结束帧形状保持不变。
-      job.onEvent(
-        abortReason !== undefined
-          ? { type: "turn.end", aborted: { reason: abortReason } }
-          : { type: "turn.end" },
-      );
     } finally {
       this.runningJob = null;
       // P3 看护：清空心跳与取消句柄。顺序上先清心跳再清句柄——看门狗以

@@ -56,7 +56,7 @@ code: ["services/engine/src/core/agent-worker.ts", "services/engine/src/core/rea
   - `tool.call` — 工具调用
   - `tool.result` — 工具执行结果
   - `step.end` — 单步结束（每个 ReAct step 都发，tool_use 时循环继续）
-  - `turn.end` — 一轮结束（正常路径由 runTurn 在 ReAct 循环退出后发出，异常/中断由 AgentWorker 补发；前端只在此时复位"生成中"状态）
+  - `turn.end` — 一轮结束（正常路径由 runTurn 在 ReAct 循环退出后发出，异常/中断由 AgentWorker 补发；前端只在此时复位"生成中"状态）。**单发由机制保证**：worker 在传给 runTurn 的 emit 上记录 `turnEndEmitted`，runTurn 已发终帧后 catch 不再补发；runTurn 返回后的收尾段（交接书事件、话题并入/压缩、落盘、索引）失败降级为 warn，不改变「回复已完成」语义
 
 ## 3. 换班移交（交接书四件套 + 仲裁面）
 

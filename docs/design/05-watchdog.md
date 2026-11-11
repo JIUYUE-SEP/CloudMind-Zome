@@ -331,13 +331,14 @@ job.signal  ✅ AgentWorker.processQueue 调 runTurn 时经 turnInput.signal 传
 
 #### 一、心跳：什么才算「有进展」
 
-`AgentWorker.getHeartbeat()` 暴露 `{ startedAt, lastActivityAt, stepCount, activeTool? }`，`lastActivityAt` 在 turn 开始时初始化为 `now`，之后由三个点刷新：
+`AgentWorker.getHeartbeat()` 暴露 `{ startedAt, lastActivityAt, stepCount, activeTool? }`，`lastActivityAt` 在 turn 开始时初始化为 `now`，之后由四个点刷新：
 
 | 刷新点 | 为什么算进展 |
 |---|---|
 | 完成一个 step（`onStepAppended`） | 一轮真实交互走完，包括工具结果回灌后的续写 |
 | 工具开始 | 一步之内可能只跑一个长工具，期间没有 step 边界 |
 | 工具结束 | 同上，且标志阻塞解除 |
+| 流式 delta（`text.delta` / `thinking.delta`，≥5s 节流） | 单步内连续吐 token 也没有 step 边界；长回答本身是进展（只刷 `lastActivityAt`，不动 `stepCount` / `trace`） |
 
 瞬态回合（蓝图等）也刷新——刻意放在 `job.ephemeral` 早退之前：瞬态回合卡死与私聊卡死是同一种故障，不该因为不落盘就失去看护。
 
@@ -382,7 +383,7 @@ job.signal  ✅ AgentWorker.processQueue 调 runTurn 时经 turnInput.signal 传
 #### 六、边界与已知限制
 
 - **abort 打不断正在执行的工具**：`ToolContext` 没有 signal，工具无法感知取消。看护中断后，长跑工具仍会跑到自己返回为止，`turn.end` 要等到那时。真正的兜底是工具自己的 `timeoutMs`（声明清单见 §14《工具系统（内置工具 / 审批 / 执行上限 / MCP / 傀儡型号）》§2；`generate_image` 的 120s 与 provider 层 `timeout` 共用 `IMAGE_GENERATE_TIMEOUT_MS`、`maxRetries: 0`，2026-11-05 P1-6 补齐）——看护的作用仍是「不再无限等」而非「立即掐断」；原始缺口记录见 `docs/legacy/reviews/2026-11-05-logic-conflict-audit.md` P1-6。
-- **心跳不随流式 delta 刷新（K3）**：`lastActivityAt` 只在 step 边界与工具起止刷新，流式 token 不刷新——单步连续生成超过 `stallThresholdMs`（缺省 600s）的极长回答会被 L1 判停滞并中断（L0 空闲超时不会触发，因为数据一直在来）；`semanticReview.afterMs`（缺省 300s）起语义审查也可能介入。根治=把 delta 纳入心跳节流（`NEXT_STEPS.md` K3）。
+- **流式 delta 已纳入心跳（OP-0002 K3）**：`lastActivityAt` 除 step 边界与工具起止外，`text.delta` / `thinking.delta` 也按 ≥5s 节流刷新（只刷时间，不动 `stepCount` / `trace`）——单步连续生成的合法长回答不会再被 L1 判停滞。语义审查以 trace 步骤为输入，单步纯 delta 期间没有新 trace 步骤，不会额外产生判定。
 - 阈值是全局的，不按 agent 分别配置。
 
 ### 4.5 P4 实施记录（2026-11-01 完成）：语义审查

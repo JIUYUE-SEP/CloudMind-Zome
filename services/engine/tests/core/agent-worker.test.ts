@@ -2951,4 +2951,85 @@ describe("AgentWorker 看护心跳（P3）", () => {
     worker.abortCurrentTurn("watchdog");
     await vi.waitFor(() => expect(worker.status).toBe("idle"));
   });
+
+  it("K3：流式 delta 按 5s 节流刷新心跳（单步长输出不被误判为停滞）", async () => {
+    // 只伪造 Date（心跳用 Date.now 比较），定时器/微任务保持真实——
+    // provider 的 yield 顺序即 emit 顺序，观测点放在每次 yield 恢复之后。
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const t0 = new Date("2026-01-01T00:00:00Z").getTime();
+      vi.setSystemTime(t0);
+
+      const heartbeats: Array<number | undefined> = [];
+      let worker: AgentWorker | undefined;
+      class DeltaPacingProvider implements LLMProvider {
+        name = "delta-pacing";
+        supportsModel() {
+          return true;
+        }
+        async *chat(): AsyncIterable<LLMEvent> {
+          yield { type: "text.delta", delta: "第一段" };
+          // 第一段 delta 刚 emit 完：心跳应已刷新到 t0
+          heartbeats.push(worker!.getHeartbeat()?.lastActivityAt);
+          // 10s 后第二段：超过 5s 节流窗口 → 心跳应前进到 t0+10s
+          vi.setSystemTime(t0 + 10_000);
+          yield { type: "text.delta", delta: "第二段" };
+          heartbeats.push(worker!.getHeartbeat()?.lastActivityAt);
+          // 紧接第三段：仍在节流窗口内 → 心跳不再前进
+          yield { type: "text.delta", delta: "第三段" };
+          heartbeats.push(worker!.getHeartbeat()?.lastActivityAt);
+          yield { type: "step.end" };
+        }
+      }
+      worker = new AgentWorker(makeConfig(new DeltaPacingProvider()));
+      worker.enqueue({ id: "j-k3", messages: [userMessage("写长文")], onEvent: () => {} });
+      await vi.waitFor(() => expect(worker!.status).toBe("idle"));
+
+      // 首段 delta：心跳应已刷新（伪时钟的绝对值有实现细节，按相对推进断言）
+      const first = heartbeats[0]!;
+      expect(first).toBeGreaterThanOrEqual(t0);
+      expect(first).toBeLessThan(t0 + 5_000);
+      // 第二段在 10s 后：心跳必须前进（delta 计入进展，这是 K3 的修复点）
+      expect(heartbeats[1]! - first).toBeGreaterThanOrEqual(5_000);
+      // 第三段紧接其后：仍在节流窗口内，不再刷新
+      expect(heartbeats[2]).toBe(heartbeats[1]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("K11：runTurn 成功但收尾段抛错时 turn.end 只发一次、不刷错误气泡", async () => {
+    const worker = new AgentWorker(makeConfig());
+    // 收尾段第一个动作是 topicTracker.onTurnAppended；让它抛错模拟收尾失败
+    const tracker = (
+      worker as unknown as { topicTracker: { onTurnAppended: (...args: unknown[]) => unknown } }
+    ).topicTracker;
+    const original = tracker.onTurnAppended;
+    tracker.onTurnAppended = () => {
+      throw new Error("cleanup boom");
+    };
+    try {
+      const events: LLMEvent[] = [];
+      const doneErrors: unknown[] = [];
+      worker.enqueue({
+        id: "j-k11",
+        messages: [userMessage("hi")],
+        onEvent: (e) => events.push(e),
+        onDone: (err) => doneErrors.push(err),
+      });
+      await vi.waitFor(() => expect(worker.status).toBe("idle"));
+
+      const ends = events.filter((e) => e.type === "turn.end");
+      expect(ends).toHaveLength(1);
+      // 回复已完成：收尾失败不降级为错误气泡
+      expect(
+        events.some((e) => e.type === "text.delta" && e.delta.includes("Error:")),
+      ).toBe(false);
+      // 收尾失败也不把 job 标成失败（onDone 以 undefined 收尾）
+      expect(doneErrors).toHaveLength(1);
+      expect(doneErrors[0]).toBeUndefined();
+    } finally {
+      tracker.onTurnAppended = original;
+    }
+  });
 });
