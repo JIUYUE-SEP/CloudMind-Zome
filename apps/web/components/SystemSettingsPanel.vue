@@ -178,8 +178,17 @@ async function save() {
     }
     return;
   }
+  // 保留未编辑/未知字段（尤其 sidecarAutoStart）：只覆盖本弹窗实际编辑的字段。
+  // 整体替换 settings 会丢字段，store.save() 再按缺省值下发，等于静默覆盖磁盘配置
+  const current = store.settings;
+  if (!current) {
+    saveMsg.value = "配置未加载成功，不能保存";
+    saveMsgType.value = "error";
+    return;
+  }
   saving.value = true;
   store.settings = {
+    ...current,
     memory: { ...form.memory },
     tavilyApiKey: form.tavilyApiKey,
   };

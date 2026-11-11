@@ -40,12 +40,21 @@ export const useSettingsStore = defineStore("settings", () => {
       ) as unknown as AppSettings["memory"];
       // "***" 是 GET 掩码：不提交（engine 侧也防御）；空字符串语义是"清除 key"，必须原样提交
       const tavilyApiKey = settings.value.tavilyApiKey;
-      await client.updateConfig({
+      // 布尔开关只在显式 boolean 时下发：undefined 语义是「不修改」；
+      // 用 === true 会把未编辑的 undefined 归一成 false，覆盖磁盘上已开启的值
+      const sidecarAutoStart = settings.value.sidecarAutoStart;
+      const updated = await client.updateConfig({
         memory,
         ...(tavilyApiKey !== undefined && tavilyApiKey !== "***" ? { tavilyApiKey } : {}),
-        // 布尔开关恒下发（undefined 语义是"不修改"，会吃掉用户在面板上的显式关闭）
-        sidecarAutoStart: settings.value.sidecarAutoStart === true,
+        ...(typeof sidecarAutoStart === "boolean" ? { sidecarAutoStart } : {}),
       });
+      // 服务端返回合并后的权威配置：展开回写以保留本地未知字段（前端状态与磁盘一致）
+      settings.value = {
+        ...settings.value,
+        memory: updated.memory ?? settings.value.memory,
+        tavilyApiKey: updated.tavilyApiKey ?? "",
+        sidecarAutoStart: updated.sidecarAutoStart ?? settings.value.sidecarAutoStart ?? false,
+      };
       saveState.value = "saved";
     } catch (err) {
       saveState.value = "error";

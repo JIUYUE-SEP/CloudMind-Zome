@@ -17,7 +17,7 @@ sidecar（向量记忆）在桌面端时代由壳拉起；桌面端砍掉后无�
 
 ## 2. 已定决策（不翻案）
 
-1. **配置**：全局 `settings.sidecarAutoStart: boolean`，**默认 false（与现状恒等）**；web 系统设置面板加 checkbox（顺手小项，同面板既有开关风格）。
+1. **配置**：全局 `settings.sidecarAutoStart: boolean`，**默认 false（与现状恒等）**；web 系统设置面板加 checkbox（顺手小项，同面板既有开关风格）。**保存边界**：首页设置弹窗保存只覆盖本弹窗编辑的字段、保留未编辑字段，`sidecarAutoStart` 仅在显式 boolean 时才进入 `PUT /config` payload——不得把未编辑的 `settings.sidecarAutoStart` 归一成默认 `false` 覆盖磁盘；保存成功后按服务端返回的合并配置回写前端 store，保持前端状态与磁盘一致。
 2. **纳用优先**：spawn 前先探活（复用 `SidecarClient.isAvailable`，含 10s 可用性缓存、探活短超时 200ms；engine 启动时缓存必为空）——已有健康 sidecar 在跑（用户手动起的）则**直接纳用不重复 spawn**，只记 info。
 3. **二进制发现序**：`ZOME_SIDECAR_BIN` 环境变量 → 仓内 `crates/zome-sidecar/target/release/zome-sidecar` → `target/debug/zome-sidecar` → PATH `zome-sidecar` → `cargo run --manifest-path crates/zome-sidecar/Cargo.toml` 兜底；全灭 → **warn 一次 + 按 sidecar 缺席降级**（引擎照常，恒等语义不破）。
 4. **异步拉起不阻塞**：engine 主启动不等 sidecar 就绪——spawn 后健康检查自然接管（向量检索本就按健康降级）；spawn 失败（ENOENT/EACCES）记 error 并降级，不重试风暴。**运行期退出只 warn、不重启**（同属「不重试风暴」）：退出期间向量检索降级为空，进程恢复后客户端按 `isAvailable` 的 10s 可用性缓存重新探活自动接回（无需重启 engine）。本单的「管生命周期」= 启动 / 纳用 / 关停，**不含崩溃拉活**。
