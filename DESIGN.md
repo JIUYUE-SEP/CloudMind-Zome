@@ -44,7 +44,7 @@
 1. **鉴权不可绕过**：REST 除 `GET /health` 与 `/ws/*` 外一律要求 `Authorization: Bearer <token>`（含 `/docs`）；WS 握手校验 token + Origin 白名单。
 2. **turn.end 单发**：一轮对话只发一次 `turn.end`；异常/中断由 AgentWorker 补发，前端只在此时复位"生成中"状态；中断才带 `aborted.reason`。
 3. **热存储只含完整 step**：半截 step 不落盘；话题/记忆不变量依赖此条，取消/中断必须走统一收尾路径。
-4. **写路径收口**：`write_file` 只能写 Agent 工作区 `files/` 子目录；`edit_file` 可在该工作区内替换文件内容，但引擎自管状态文件在保护名单（`agent.json`/`messages.jsonl`/`scheduler.jsonl`/`memories.jsonl`/`actions.jsonl`/`config.json`/`.master-key`）一律拒改；`write_file`/`edit_file`/`run_command` 均不可免问、每次审批，`run_command` 为无沙箱命令。
+4. **写路径收口**：`write_file` 只能写 Agent 工作区 `files/` 子目录；`edit_file` 可在该工作区内替换文件内容，但引擎自管状态文件在保护名单（`agent.json`/`messages.jsonl`/`scheduler.jsonl`/`memories.jsonl`/`actions.jsonl`/`config.json`/`.master-key`/`messages_archived.jsonl`/`llm_calls.jsonl`/`topic-state.json`/`handoff-state.json`）一律拒改；`write_file`/`edit_file`/`run_command` 均不可免问、每次审批，`run_command` 为无沙箱命令。
 5. **sidecar 可选**：sidecar 不可用时向量记忆静默降级，对话与工具不受影响；不允许把 sidecar 变成启动硬依赖。
 6. **单一事实来源**：数字只写 `STATUS.md`；设计只写 `docs/design/` § 文档；历史只写 `docs/legacy/`；违反即视为缺陷。
 7. **legacy 只增不改（含 `docs/legacy/ops/` 冻结计划与 `docs/legacy/completed.md` 完成登记）**：`docs/legacy/` 正文不可修改，只允许追加编者注/状态行。

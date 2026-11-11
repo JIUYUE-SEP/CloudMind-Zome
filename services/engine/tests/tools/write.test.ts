@@ -47,4 +47,14 @@ describe("writeTool", () => {
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/cannot write protected file/);
   });
+
+  it("rejects newly protected engine state files by basename (K9-B)", async () => {
+    const result = await writeTool.execute(makeCtx(workspaceDir), {
+      path: "messages_archived.jsonl",
+      content: "{}",
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/cannot write protected file/);
+  });
 });

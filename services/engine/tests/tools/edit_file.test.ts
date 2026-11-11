@@ -202,4 +202,88 @@ describe("editFileTool", () => {
     expect(result.error).toBe("cannot edit protected file: sub/config.json");
     expect(fs.readFileSync(filePath, "utf-8")).toBe("{}");
   });
+
+  it("拒绝改写归档文件 messages_archived.jsonl", async () => {
+    const filePath = path.join(projectRoot, "messages_archived.jsonl");
+    fs.writeFileSync(filePath, '{"id":"m1"}\n');
+
+    const ctx = makeCtx(workspaceDir, projectRoot);
+    const result = await editFileTool.execute(ctx, {
+      path: "messages_archived.jsonl",
+      oldString: '"m1"',
+      newString: '"m2"',
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error).toBe("cannot edit protected file: messages_archived.jsonl");
+    expect(fs.readFileSync(filePath, "utf-8")).toBe('{"id":"m1"}\n');
+  });
+
+  it("拒绝改写用量审计文件 llm_calls.jsonl", async () => {
+    const filePath = path.join(projectRoot, "llm_calls.jsonl");
+    fs.writeFileSync(filePath, '{"model":"m"}\n');
+
+    const ctx = makeCtx(workspaceDir, projectRoot);
+    const result = await editFileTool.execute(ctx, {
+      path: "llm_calls.jsonl",
+      oldString: '"m"',
+      newString: '"x"',
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error).toBe("cannot edit protected file: llm_calls.jsonl");
+    expect(fs.readFileSync(filePath, "utf-8")).toBe('{"model":"m"}\n');
+  });
+
+  it("拒绝改写话题对账状态文件 topic-state.json", async () => {
+    const filePath = path.join(projectRoot, "topic-state.json");
+    fs.writeFileSync(filePath, '{"open":null}');
+
+    const ctx = makeCtx(workspaceDir, projectRoot);
+    const result = await editFileTool.execute(ctx, {
+      path: "topic-state.json",
+      oldString: "null",
+      newString: "{}",
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error).toBe("cannot edit protected file: topic-state.json");
+    expect(fs.readFileSync(filePath, "utf-8")).toBe('{"open":null}');
+  });
+
+  it("拒绝改写换班控制面文件 handoff-state.json", async () => {
+    const filePath = path.join(projectRoot, "handoff-state.json");
+    fs.writeFileSync(filePath, '{"records":[]}');
+
+    const ctx = makeCtx(workspaceDir, projectRoot);
+    const result = await editFileTool.execute(ctx, {
+      path: "handoff-state.json",
+      oldString: "[]",
+      newString: "[1]",
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error).toBe("cannot edit protected file: handoff-state.json");
+    expect(fs.readFileSync(filePath, "utf-8")).toBe('{"records":[]}');
+  });
+
+  it("子目录下同名保护文件也按 basename 拒绝", async () => {
+    const sub = path.join(projectRoot, "nested", "agent-data");
+    fs.mkdirSync(sub, { recursive: true });
+    const filePath = path.join(sub, "handoff-state.json");
+    fs.writeFileSync(filePath, '{"records":[]}');
+
+    const ctx = makeCtx(workspaceDir, projectRoot);
+    const result = await editFileTool.execute(ctx, {
+      path: "nested/agent-data/handoff-state.json",
+      oldString: "[]",
+      newString: "[1]",
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error).toBe(
+      "cannot edit protected file: nested/agent-data/handoff-state.json",
+    );
+    expect(fs.readFileSync(filePath, "utf-8")).toBe('{"records":[]}');
+  });
 });

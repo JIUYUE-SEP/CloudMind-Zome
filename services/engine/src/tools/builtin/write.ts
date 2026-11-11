@@ -5,7 +5,13 @@ import { renameWithRetry } from "../../plugins/memory/document-store.js";
 import { resolveProjectPath } from "../project-paths.js";
 import type { Tool, ToolContext, ToolResult } from "../types.js";
 
-/** 引擎自管状态文件名单，工具写/改一律拦截（与 edit_file.ts 共用，语义一致） */
+/**
+ * 引擎自管状态文件名单，工具写/改一律拦截（与 edit_file.ts 共用，语义一致）。
+ * K9-B：除配置/消息/记忆等既有状态文件外，归档（messages_archived.jsonl，归档
+ * 只增不减、是压缩档损坏时的最后防线）、用量审计（llm_calls.jsonl）、启动对账
+ * 与换班控制面（topic-state.json / handoff-state.json）同为引擎自管状态——
+ * 这些文件只应由引擎自身写入或归档，工具一律拒改。
+ */
 export const PROTECTED_FILES = new Set([
   "agent.json",
   "messages.jsonl",
@@ -14,6 +20,10 @@ export const PROTECTED_FILES = new Set([
   "actions.jsonl",
   "config.json",
   ".master-key",
+  "messages_archived.jsonl",
+  "llm_calls.jsonl",
+  "topic-state.json",
+  "handoff-state.json",
 ]);
 
 async function resolveAllowedWritePath(
