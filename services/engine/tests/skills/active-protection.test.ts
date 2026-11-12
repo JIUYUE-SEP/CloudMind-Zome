@@ -199,7 +199,8 @@ describe("②③ 自动重取", () => {
       msgIds: ["m1"],
       msgCount: 1,
       importance: "normal",
-      sourceId: "s0",
+      // K2（OP-0004）：L5 注入按当前会话来源过滤——摘要来源须与运行回合 sessionId 一致（下方用例均为 s1）
+      sourceId: "s1",
       compressedAt: new Date().toISOString(),
       ...(usedSkills ? { usedSkills } : {}),
     });

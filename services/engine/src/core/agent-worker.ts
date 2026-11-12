@@ -1015,12 +1015,18 @@ export class AgentWorker {
       }
 
       // L5 话题摘要：最近压缩档注入组装（读取失败按空处理并明确告知，不静默降级）。
-      // M8：瞬态回合跳过——与写入侧同口径，蓝图等 ephemeral 流量不注入 L5
+      // M8：瞬态回合跳过——与写入侧同口径，蓝图等 ephemeral 流量不注入 L5。
+      // K2 止血（OP-0004）：只取 frontmatter source_id 等于本轮会话来源的档——
+      // 话题台账仍 per-agent 单桶，注入侧按场景隔离，usedSkills 恢复随之为当前场景。
       let retrievalFailed = false;
       let topicSummaries: TopicSummary[] = [];
       if (!job.ephemeral && this.topicConfig.enabled) {
         try {
-          topicSummaries = await latestSummaries(this.config.agentId, this.topicConfig.hotMemoryCount);
+          topicSummaries = await latestSummaries(
+            this.config.agentId,
+            this.topicConfig.hotMemoryCount,
+            sessionId,
+          );
         } catch (err) {
           logger.warn({ err: err }, "[topic] 压缩档读取失败，L5 按空处理");
           retrievalFailed = true;

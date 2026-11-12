@@ -30,6 +30,7 @@ import { MessageRepository } from "../../src/memory/repositories/message.js";
 import { reconcileOrphanedTopic, reconcilePendingSegments } from "../../src/memory/reconcile.js";
 import { loadTopicState, saveTopicState } from "../../src/memory/topic/state.js";
 import { archivedMessageIds, latestSummaries, writeCompressedTopic } from "../../src/memory/topic/store.js";
+import type { SkillService } from "../../src/skills/service.js";
 import type { MemoryIndexer } from "../../src/memory/indexer.js";
 import { SidecarCallError } from "../../src/sidecar/client.js";
 import { restoreDataDir } from "../helpers/env.js";
@@ -2381,7 +2382,7 @@ describe("AgentWorker L4 语义检索集成（Phase 3）", () => {
     const provider = new CapturingProvider();
     const repo = new MessageRepository("agent-1");
     await repo.append(pastRecord("past-1", "上周聊过的部署方案"));
-    // 压缩档落盘：L5 有源（正常回合应注入摘要；msgIds 不含 past-1，不干扰 L4 命中）
+    // 压缩档落盘：L5 有源且来源=正常回合 sessionId（K2 起注入按来源过滤；msgIds 不含 past-1，不干扰 L4 命中）
     await writeCompressedTopic("agent-1", {
       topicId: "tp_old",
       label: "旧话题",
@@ -2390,7 +2391,7 @@ describe("AgentWorker L4 语义检索集成（Phase 3）", () => {
       msgIds: ["arc-x"],
       msgCount: 1,
       importance: "normal",
-      sourceId: "old-session",
+      sourceId: "s-normal",
       compressedAt: new Date().toISOString(),
     });
     const indexer = {
@@ -3114,5 +3115,83 @@ describe("AgentWorker 看护心跳（P3）", () => {
     } finally {
       tracker.onTurnAppended = original;
     }
+  });
+});
+
+describe("L5 注入按场景来源过滤（K2 止血，OP-0004）", () => {
+  let tmpDir: string;
+  let originalDataDir: string | undefined;
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "worker-l5-source-"));
+    originalDataDir = process.env.CLOUDMIND_DATA_DIR;
+    process.env.CLOUDMIND_DATA_DIR = tmpDir;
+  });
+
+  afterEach(async () => {
+    await fs.rm(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    restoreDataDir(originalDataDir);
+  });
+
+  it("L5 只注入当前会话来源的摘要：别的场景（群聊）摘要与其 usedSkills 都不串进私聊", async () => {
+    const provider = new CapturingProvider();
+    const skillService = {
+      list: async () => [],
+      getContent: vi.fn(async () => "规程正文"),
+      recordUsage: async () => {},
+      readHistory: async () => [],
+      invalidate: () => {},
+    } as unknown as SkillService;
+    const worker = new AgentWorker({
+      ...makeConfig(provider),
+      services: { skillService },
+    });
+
+    // 两个来源的压缩档：当前私聊会话 + 另一场景（群聊，更新且带 usedSkills）
+    await writeCompressedTopic("agent-1", {
+      topicId: "tp_1000_current",
+      label: "当前会话话题",
+      summary: "话题主题：当前会话话题\n关键结论：\n- 用方案 A",
+      keyPoints: ["用方案 A"],
+      msgIds: ["m-current"],
+      msgCount: 1,
+      importance: "normal",
+      sourceId: "session-current",
+      sourceName: "与指挥官的私聊",
+      compressedAt: "2026-07-21T10:00:00.000Z",
+    });
+    await writeCompressedTopic("agent-1", {
+      topicId: "tp_2000_other",
+      label: "别的场景话题",
+      summary: "话题主题：别的场景话题\n关键结论：\n- 用方案 B",
+      keyPoints: ["用方案 B"],
+      msgIds: ["m-other"],
+      msgCount: 1,
+      importance: "normal",
+      sourceId: "session-other",
+      sourceName: "群聊",
+      usedSkills: ["code-review"],
+      compressedAt: "2026-07-21T11:00:00.000Z",
+    });
+
+    worker.enqueue({
+      id: "j-l5-source",
+      sessionId: "session-current",
+      messages: [userMessage("继续")],
+      onEvent: () => {},
+    });
+    await vi.waitFor(() => expect(worker.status).toBe("idle"));
+
+    const textOf = (m: ChatMessage) =>
+      m.content.map((c) => (c.type === "text" ? c.text : "")).join("");
+    const messages = provider.capturedParams?.messages ?? [];
+    expect(
+      messages.some((m) => m.role === "user" && textOf(m).includes("当前会话话题")),
+    ).toBe(true);
+    // 别的场景摘要不注入（修复前会把群聊档也塞进 L5）
+    expect(messages.some((m) => textOf(m).includes("别的场景话题"))).toBe(false);
+    // usedSkills 恢复随来源隔离：另一场景的 code-review 不会在当前私聊被自动重取
+    expect(skillService.getContent).not.toHaveBeenCalled();
+    expect(messages.some((m) => textOf(m).includes("规程自动恢复"))).toBe(false);
   });
 });

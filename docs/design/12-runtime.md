@@ -21,6 +21,7 @@ code: ["services/engine/src/core/agent-worker.ts", "services/engine/src/core/rea
 - **`runTurn()` 调用** — 每轮通过 `services/engine/src/core/react/turn.ts` 执行 ReAct 步骤
 - **配置变更联动** — worker 生命周期由 `WorkerRegistry`（`core/worker-registry.ts`，P3-6）单点权威：配置变更经 `retire()` 退役旧 worker（排队 job 显式 settle、在途 turn 排空后才替换，FIFO 串行不变量不破），下次 `getOrCreate` 按新配置懒重建
 - **retire 的两条已知边界** — ① 压缩队列不随 `retire()` 排空：`retire()` 只收口 job 队列与在途 turn，压缩队列的排空入口是 `drainCompression()`（仅关停链调用），故配置热更时两代 worker 的压缩任务可并行（NEXT_STEPS K4）；② `waitForIdle()` 无超时、无 abort——provider 流永久挂起时旧 worker 永不排空、新 worker 不创建，该 agent 全通道静默等待直到重启（设计取舍，登记不做，见 `core/worker-registry.ts` 头注）
+- **L5 注入按会话来源过滤** — `latestSummaries` 只取 frontmatter `source_id` 等于本轮 `sessionId` 的压缩档（数量按过滤后计）：群聊/定时任务/subagent 的摘要不串进当前上下文，`usedSkills` 自动恢复随之只含当前场景技能（`core/agent-worker.ts`；话题台账分桶根治见 `NEXT_STEPS.md` R9）
 
 **Job 类型**：
 

@@ -443,6 +443,8 @@ interface ParsedCompressedFile {
   topicId: string;
   label: string;
   compressedAt: string;
+  /** 来源场景 id（frontmatter source_id；无字段的旧档为 ""）——K2 注入侧按场景过滤用 */
+  sourceId: string;
   /** 摘要正文：summary + 关键结论（不含 label 与元信息包装） */
   text: string;
   /** 阶段 5 二期：该话题内使用过的技能名（无字段的旧档为 undefined） */
@@ -504,6 +506,7 @@ function parseCompressedFile(raw: string, fallbackId: string): ParsedCompressedF
     topicId: fm["topic_id"] || fallbackId,
     label: fm["label"] || "（未命名话题）",
     compressedAt,
+    sourceId: fm["source_id"] ?? "",
     text: parts.join("\n"),
     ...(usedSkills.length > 0 ? { usedSkills } : {}),
     ...(importance ? { importance } : {}),
@@ -517,12 +520,22 @@ function parseCompressedFile(raw: string, fallbackId: string): ParsedCompressedF
  * 先按文件名取前 N 个再读内容，避免每轮全量扫描目录。
  * 目录不存在/单档损坏不中断，最多返回空数组。
  *
+ * `sourceId`（K2 止血，OP-0004）：传了就只收 frontmatter `source_id` 命中的档
+ * ——话题台账仍 per-agent 单桶（压缩写入侧未分桶），注入侧按当前会话来源过滤，
+ * 避免群聊/定时任务/subagent 的摘要串进私聊上下文。数量按**过滤后**计：最近
+ * N 个里被过滤掉的档不占名额，继续向更旧档扫描补齐（不因过滤返回不足）。
+ *
  * P4-b 高重要常驻（差异化保留）：最近 count 个之外，最近一个 importance=high
  * 的压缩档若不在其中，则始终追加注入（防高重要话题被新话题挤出）。追加档比
  * 前 N 个都旧，置于数组末尾——整体仍按时间倒序（降级 drop-oldest 从末尾砍的
  * 口径不变）。前 N 个里已有 high 或全目录无 high 时不追加，返回与旧版一致。
+ * 传 sourceId 时高重要追加同样只看同来源档，不从别的场景捞 high。
  */
-export async function latestSummaries(agentId: string, count: number): Promise<TopicSummary[]> {
+export async function latestSummaries(
+  agentId: string,
+  count: number,
+  sourceId?: string,
+): Promise<TopicSummary[]> {
   if (count <= 0) return [];
   const dir = compressedDir(agentId);
   let files: string[];
@@ -535,46 +548,69 @@ export async function latestSummaries(agentId: string, count: number): Promise<T
     .filter((f) => f.endsWith(".md"))
     .sort()
     .reverse();
+  /** 单档读取结果：sourceId 只供过滤（K2），不进 TopicSummary 对外字段 */
+  type LoadedSummary = { summary: TopicSummary; sourceId: string };
   // 读单档的统一降级口径：损坏档返回 null（调用处 warn 跳过），高版本档显式上抛
-  const readOne = async (file: string): Promise<TopicSummary | null> => {
+  const readOne = async (file: string): Promise<LoadedSummary | null> => {
     const raw = await fs.readFile(path.join(dir, file), "utf-8");
     const p = parseCompressedFile(raw, file.replace(/\.md$/, ""));
     if (!p) return null;
     return {
-      id: p.topicId,
-      label: p.label,
-      text: p.text,
-      createdAt: p.compressedAt,
-      ...(p.usedSkills ? { usedSkills: p.usedSkills } : {}),
-      ...(p.importance ? { importance: p.importance } : {}),
+      summary: {
+        id: p.topicId,
+        label: p.label,
+        text: p.text,
+        createdAt: p.compressedAt,
+        ...(p.usedSkills ? { usedSkills: p.usedSkills } : {}),
+        ...(p.importance ? { importance: p.importance } : {}),
+      },
+      sourceId: p.sourceId,
     };
   };
-  const parsed: TopicSummary[] = [];
-  for (const file of sorted.slice(0, count)) {
+  const readSafely = async (file: string): Promise<LoadedSummary | null> => {
     try {
-      const s = await readOne(file);
-      if (s) parsed.push(s);
+      return await readOne(file);
     } catch (err) {
       // 版本过高（数据由更新版本的程序写入）显式上抛，不按坏档静默跳过
       if (err instanceof UnsupportedSchemaVersionError) throw err;
       logger.warn({ err: err }, `[topic] 压缩档读取失败，已跳过：${file}`);
+      return null;
+    }
+  };
+
+  const parsed: TopicSummary[] = [];
+  // P4-b 高重要追加扫描的起点：无 sourceId 时与旧口径一致（前 count 个之后）
+  let scanFrom = count;
+  if (sourceId === undefined) {
+    // 旧口径（不传 sourceId，行为不变）：只读文件序前 count 个，坏档跳过不向更旧补齐
+    for (const file of sorted.slice(0, count)) {
+      const loaded = await readSafely(file);
+      if (loaded) parsed.push(loaded.summary);
+    }
+  } else {
+    // K2：只收同来源档；数量按过滤后计——被过滤掉的档不占名额，继续向更旧档补齐
+    for (scanFrom = 0; scanFrom < sorted.length; scanFrom++) {
+      const loaded = await readSafely(sorted[scanFrom]!);
+      if (!loaded || loaded.sourceId !== sourceId) continue;
+      parsed.push(loaded.summary);
+      if (parsed.length >= count) {
+        scanFrom += 1;
+        break;
+      }
     }
   }
   // P4-b：前 N 个无 high 才向旧扫描——找到最近一个 high 即追加并停。
   // 最坏情况（无 high 档）全目录扫一遍：目录文件数有限、单档体积小，
-  // 与 listCompressedTopicMeta 的逐个读 frontmatter 同口径，可接受
+  // 与 listCompressedTopicMeta 的逐个读 frontmatter 同口径，可接受。
+  // 传 sourceId 时同口径：只认同来源的 high 档，不从别的场景捞
   if (!parsed.some((t) => t.importance === "high")) {
-    for (const file of sorted.slice(count)) {
-      try {
-        const s = await readOne(file);
-        if (!s) continue;
-        if (s.importance === "high") {
-          parsed.push(s);
-          break;
-        }
-      } catch (err) {
-        if (err instanceof UnsupportedSchemaVersionError) throw err;
-        logger.warn({ err: err }, `[topic] 压缩档读取失败，已跳过：${file}`);
+    for (let i = scanFrom; i < sorted.length; i++) {
+      const loaded = await readSafely(sorted[i]!);
+      if (!loaded) continue;
+      if (sourceId !== undefined && loaded.sourceId !== sourceId) continue;
+      if (loaded.summary.importance === "high") {
+        parsed.push(loaded.summary);
+        break;
       }
     }
   }

@@ -208,4 +208,50 @@ describe("topic store", () => {
     await removeCompressedTopic("a1", "tp_2000_bbbb");
     expect(await archivedMessageIds("a1")).toEqual(new Set(["m1"]));
   });
+
+  // K2 止血（OP-0004）：latestSummaries 增加 sourceId 过滤——话题台账仍单桶，
+  // 注入侧按压缩档 frontmatter source_id 只取当前场景；数量按过滤后计。
+  it("sourceId 过滤：混合来源下只返回当前来源的最近 N 条，被过滤的档不占名额", async () => {
+    await writeCompressedTopic("a1", makeTopic({ topicId: "tp_2000_a1", label: "A 旧话题", sourceId: "A" }));
+    await writeCompressedTopic("a1", makeTopic({ topicId: "tp_4000_b1", label: "B 中间话题", sourceId: "B" }));
+    await writeCompressedTopic("a1", makeTopic({ topicId: "tp_5000_a2", label: "A 新话题", sourceId: "A" }));
+    await writeCompressedTopic("a1", makeTopic({ topicId: "tp_6000_b2", label: "B 最新话题", sourceId: "B" }));
+
+    // 文件序最新的 B 档被跳过，继续向更旧档扫描补齐到 2 条 A
+    const two = await latestSummaries("a1", 2, "A");
+    expect(two.map((t) => t.id)).toEqual(["tp_5000_a2", "tp_2000_a1"]);
+
+    // count=1 时同样不能「先取文件序前 1 个再过滤」——必须继续向旧档找 A
+    const one = await latestSummaries("a1", 1, "A");
+    expect(one.map((t) => t.id)).toEqual(["tp_5000_a2"]);
+  });
+
+  it("sourceId 过滤：无匹配来源返回空数组（目录里有别的来源档也不串）", async () => {
+    await writeCompressedTopic("a1", makeTopic({ topicId: "tp_1000_b", label: "B 话题一", sourceId: "B" }));
+    await writeCompressedTopic("a1", makeTopic({ topicId: "tp_2000_b2", label: "B 话题二", sourceId: "B" }));
+
+    expect(await latestSummaries("a1", 2, "A")).toEqual([]);
+    // 对照：同目录 B 来源可正常取到（证明空数组不是没写档）
+    expect((await latestSummaries("a1", 2, "B")).map((t) => t.id)).toEqual([
+      "tp_2000_b2",
+      "tp_1000_b",
+    ]);
+  });
+
+  it("sourceId 过滤：高重要常驻不跨来源——B 的 high 档不追加给 A", async () => {
+    await writeCompressedTopic(
+      "a1",
+      makeTopic({ topicId: "tp_1000_b_high", label: "B 高重要", sourceId: "B", importance: "high" }),
+    );
+    await writeCompressedTopic("a1", makeTopic({ topicId: "tp_2000_a_old", label: "A 旧话题", sourceId: "A" }));
+    await writeCompressedTopic("a1", makeTopic({ topicId: "tp_3000_a_new", label: "A 新话题", sourceId: "A" }));
+
+    const onlyA = await latestSummaries("a1", 1, "A");
+    expect(onlyA.map((t) => t.id)).toEqual(["tp_3000_a_new"]);
+
+    // 对照（无 sourceId 的旧口径）：P4-b 高重要常驻仍会追加归档里最近的 high 档，
+    // 说明隔离来自注入侧的来源过滤，高重要追加机制本身未变
+    const noFilter = await latestSummaries("a1", 1);
+    expect(noFilter.map((t) => t.id)).toEqual(["tp_3000_a_new", "tp_1000_b_high"]);
+  });
 });
