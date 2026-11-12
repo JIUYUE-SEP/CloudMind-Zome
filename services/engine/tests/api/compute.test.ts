@@ -25,11 +25,19 @@ import { logger } from "../../src/logger.js";
 // 文件级 mock 仅在本测试文件生效；未显式设置 listImpl 时直接报错，防止静默走真实网络
 vi.mock("openai", () => {
   let listImpl: (() => Promise<unknown>) | null = null;
+  let lastOptions: Record<string, unknown> | null = null;
   class MockOpenAI {
     static __setListImpl(fn: (() => Promise<unknown>) | null): void {
       listImpl = fn;
+      lastOptions = null;
     }
-    constructor(readonly options: Record<string, unknown>) {}
+    /** K22：捕获最近一次构造参数，供用例断言连接测试分支的超时/重试配置 */
+    static __getLastOptions(): Record<string, unknown> | null {
+      return lastOptions;
+    }
+    constructor(readonly options: Record<string, unknown>) {
+      lastOptions = options;
+    }
     get models(): { list: () => Promise<unknown> } {
       return {
         list: async () => {
@@ -1267,6 +1275,73 @@ describe("Compute API", () => {
       const res = await authedRequest(app.server).post("/compute/providers/openai-401/test");
       expect(res.status).toBe(502);
       expect(res.body.error).toBe("Test connection failed: 上游返回 401（密钥无效或权限不足）");
+      await app.close();
+    } finally {
+      OpenAI.__setListImpl(null);
+    }
+  });
+
+  it("K22：OpenAI 连接测试分支带 timeout=30s（未配置 requestTimeout）与 maxRetries=0", async () => {
+    const OpenAI = (await import("openai")).default as unknown as {
+      __setListImpl(fn: (() => Promise<unknown>) | null): void;
+      __getLastOptions(): Record<string, unknown> | null;
+    };
+    OpenAI.__setListImpl(async () => ({ data: [{ id: "gpt-4o" }] }));
+    try {
+      const app = await makeApp();
+      await authedRequest(app.server).post("/compute/providers").send({
+        id: "openai-timeout-default",
+        displayName: "OpenAI Default Timeout",
+        providerType: "openai",
+        baseUrl: "https://api.openai.com/v1",
+        apiKey: "sk-test",
+        apiMode: "chat_completions",
+        models: [],
+      });
+      const res = await authedRequest(app.server).post(
+        "/compute/providers/openai-timeout-default/test",
+      );
+      expect(res.status).toBe(200);
+      expect(res.body.discovered).toEqual([
+        { id: "gpt-4o", displayName: "gpt-4o", modelType: "llm" },
+      ]);
+      // 修前：不传 timeout / maxRetries → SDK 缺省 10 分钟 + 2 次重试（最坏约 30 分钟）
+      const options = OpenAI.__getLastOptions();
+      expect(options).not.toBeNull();
+      expect(options?.timeout).toBe(30_000);
+      expect(options?.maxRetries).toBe(0);
+      await app.close();
+    } finally {
+      OpenAI.__setListImpl(null);
+    }
+  });
+
+  it("K22：OpenAI 连接测试分支 timeout 取 provider.requestTimeout", async () => {
+    const OpenAI = (await import("openai")).default as unknown as {
+      __setListImpl(fn: (() => Promise<unknown>) | null): void;
+      __getLastOptions(): Record<string, unknown> | null;
+    };
+    OpenAI.__setListImpl(async () => ({ data: [{ id: "gpt-4o-mini" }] }));
+    try {
+      const app = await makeApp();
+      await authedRequest(app.server).post("/compute/providers").send({
+        id: "openai-timeout-configured",
+        displayName: "OpenAI Configured Timeout",
+        providerType: "openai",
+        baseUrl: "https://api.openai.com/v1",
+        apiKey: "sk-test",
+        apiMode: "chat_completions",
+        requestTimeout: 120_000,
+        models: [],
+      });
+      const res = await authedRequest(app.server).post(
+        "/compute/providers/openai-timeout-configured/test",
+      );
+      expect(res.status).toBe(200);
+      const options = OpenAI.__getLastOptions();
+      expect(options).not.toBeNull();
+      expect(options?.timeout).toBe(120_000);
+      expect(options?.maxRetries).toBe(0);
       await app.close();
     } finally {
       OpenAI.__setListImpl(null);

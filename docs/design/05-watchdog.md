@@ -477,7 +477,7 @@ job.signal  ✅ AgentWorker.processQueue 调 runTurn 时经 turnInput.signal 传
 
 ## 六、开放问题（需决策）
 
-> **实施后回填（2026-11-05）**：本节是实施前的待决项，选择结果见 §4.1–§4.5。第 1 条按方案 A 落地（流式链路改为空闲语义、缺省 180s）；但连接测试仍把 `ProviderConfig.requestTimeout` 当**总时长**用（`api/routes/compute.ts:121`，未配置时 30s），字段双义没有完全消除——这是当前残留，本次只记录、不改代码。第 3 条已由 P3 的 `Tool.timeoutMs` + 宽限落地（§4.4）。
+> **实施后回填（2026-11-05）**：本节是实施前的待决项，选择结果见 §4.1–§4.5。第 1 条按方案 A 落地（流式链路改为空闲语义、缺省 180s）；连接测试两个分支已统一 30s 上限——anthropic 走 `AbortSignal.timeout(provider.requestTimeout ?? 30_000)`，OpenAI 走 SDK `timeout: provider.requestTimeout ?? 30_000` + `maxRetries: 0`；该处 `requestTimeout` 仍按总时长消费（双义只保留在连接测试这一处，主链路流空闲语义不变）。第 3 条已由 P3 的 `Tool.timeoutMs` + 宽限落地（§4.4）。
 
 1. **`ProviderConfig.requestTimeout` 语义切换的兼容策略**：该字段现被三处当「总时长」用（chat 的 SDK `timeout`、responses/anthropic 的 `AbortSignal.timeout`、连接测试）。方案 A：字段语义改为**空闲超时**，连接测试另用固定总超时；方案 B：保留原语义，新增 `streamIdleTimeout` 字段，两者并存。**建议 A**——「请求超时」在流式场景的自然含义本就是「多久没响应」，且能顺带解决「未配置即无超时」的缺省问题，不必新增字段；代价是已配置该值的用户会感知到行为变化（从总时长变空闲），需在设置页加说明。B 更保守，但会留下两个近义字段，长期维护成本更高。
 2. **空闲超时是否可重试**：建议不可重试（已产出的流重试会重复输出），但这意味着长文生成中途断流会整体失败。是否需要「从断点续写」能力？建议本期不做，登记待办。

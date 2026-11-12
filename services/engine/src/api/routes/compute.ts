@@ -585,7 +585,15 @@ export async function registerComputeRoutes(app: FastifyInstance, context: ApiCo
       const discovered =
         provider.apiMode === "anthropic"
           ? await testAnthropicConnection(provider)
-          : (await new OpenAI({ apiKey: provider.apiKey, baseURL: provider.baseUrl }).models.list())
+          : (await new OpenAI({
+              apiKey: provider.apiKey,
+              baseURL: provider.baseUrl,
+              // K22（OP-0003）：与 anthropic 分支同语义——连接测试必须有上限：
+              // 未配置 requestTimeout 时 30s 兜底（SDK 缺省 10 分钟会在上游黑洞时长时间让按钮无反馈）；
+              // maxRetries: 0 禁 SDK 自动重试（SDK 缺省 2 次，超时属可重试类，最坏约 3 倍时长）。
+              timeout: provider.requestTimeout ?? 30_000,
+              maxRetries: 0,
+            }).models.list())
               .data.map((m) => ({
                 id: m.id,
                 displayName: m.id,
