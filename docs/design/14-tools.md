@@ -20,7 +20,7 @@ code: ["services/engine/src/tools/builtin/index.ts", "services/engine/src/tools/
 |---|---|---|---|
 | `read_file` | `builtin/read.ts` | 否 | 读取工作区文件 |
 | `write_file` | `builtin/write.ts` | 是（不可免问） | 写入工作区 `files/` 子目录 |
-| `edit_file` | `builtin/edit_file.ts` | 是（不可免问） | oldString/newString 唯一匹配替换 |
+| `edit_file` | `builtin/edit_file.ts` | 是（不可免问） | `files/` 子目录内 oldString/newString 唯一匹配替换 |
 | `list_files` | `builtin/list_files.ts` | 否 | 列目录（`recursive` 参数未实现） |
 | `bash` | `builtin/bash.ts` | 是（可本会话免问） | 白名单命令，禁 shell 元字符与脚本执行 |
 | `run_command` | `builtin/run_command.ts` | 是（不可免问） | **无沙箱**任意 shell，timeout 上限 600s |
@@ -52,7 +52,7 @@ agent 级开关，缺省 `false`（安全默认）。开启后该 agent 的需�
 
 ## 6. 写入限制
 
-`write_file` 通过路径解析限制只能写入工作区 `files/` 子目录；`write_file`/`edit_file` 共同保护 `agent.json`、`messages.jsonl`、`scheduler.jsonl`、`memories.jsonl`、`actions.jsonl`、`config.json`、`.master-key`、`messages_archived.jsonl`、`llm_calls.jsonl`、`topic-state.json`、`handoff-state.json` 等关键文件（归档最后防线、用量审计、话题对账与换班控制面同样拒改）。
+`write_file` 与 `edit_file` 均通过路径解析限制在工作区 `files/` 子目录（`edit_file` 仅做 oldString/newString 替换）；两者共同保护 `agent.json`、`messages.jsonl`、`scheduler.jsonl`、`memories.jsonl`、`actions.jsonl`、`config.json`、`.master-key`、`messages_archived.jsonl`、`llm_calls.jsonl`、`topic-state.json`、`handoff-state.json` 等关键文件（归档最后防线、用量审计、话题对账与换班控制面同样拒改）。
 
 ## 7. MCP 工具（`tools/mcp/`）
 

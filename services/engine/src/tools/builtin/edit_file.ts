@@ -28,16 +28,43 @@ function countOccurrences(content: string, search: string): number {
   return count;
 }
 
+/**
+ * K9-A（OP-0005）：与 write_file 同构的写边界——根恒为 workspaceDir/files，
+ * 忽略 ctx.projectRoot（该字段保留给 read/run/list 的 `?? workspaceDir` 兜底语义）。
+ * 绝对路径拒绝 + PROTECTED_FILES basename 检查保留为纵深防御（files/ 内同名文件
+ * 同样拒改）；路径逃逸（含 symlink/junction 写穿）由 resolveProjectPath 的
+ * realpath 二次包含判定兜底。
+ */
+async function resolveEditPath(
+  workspaceDir: string,
+  filePath: string,
+): Promise<{ fullPath: string; relativePath: string }> {
+  if (path.isAbsolute(filePath)) {
+    throw new Error("absolute paths are not allowed");
+  }
+
+  const normalized = path.normalize(filePath);
+  const basename = path.basename(normalized).toLowerCase();
+  if (PROTECTED_FILES.has(basename)) {
+    throw new Error(`cannot edit protected file: ${filePath}`);
+  }
+
+  // files/ 可能尚不存在（首次编辑前还没写过文件）：先建目录让 realpath 可解析
+  const filesDir = path.join(workspaceDir, "files");
+  await fs.mkdir(filesDir, { recursive: true });
+  const fullPath = await resolveProjectPath(filesDir, normalized);
+  return { fullPath, relativePath: normalized };
+}
+
 export const editFileTool: Tool = {
   name: "edit_file",
-  description: "Replace a unique occurrence of oldString with newString in a project file",
+  description: "Replace a unique occurrence of oldString with newString in a file under the workspace files/ directory",
   parameters,
   accesses: [{ resource: "file", action: "write" }],
   requiresApproval: true,
   async execute(ctx: ToolContext, args: unknown): Promise<ToolResult> {
-    // 生产装配点不注入 projectRoot，缺省回落 workspaceDir（同 read_file）
-    const projectRoot = ctx.projectRoot ?? ctx.workspaceDir;
-
+    // K9-A：根恒为 workspaceDir/files（与 write_file 同构）；ctx.projectRoot 被
+    // 忽略——该字段保留给 read/run/list 的 `?? workspaceDir` 兜底语义。
     try {
       const { path: filePath, oldString, newString } = parameters.parse(args);
 
@@ -45,13 +72,7 @@ export const editFileTool: Tool = {
         return { success: false, error: "oldString must not be empty" };
       }
 
-      // M17：引擎自管状态文件禁改（与 write.ts 同名单同语义，basename 小写比较）
-      const basename = path.basename(path.normalize(filePath)).toLowerCase();
-      if (PROTECTED_FILES.has(basename)) {
-        return { success: false, error: `cannot edit protected file: ${filePath}` };
-      }
-
-      const fullPath = await resolveProjectPath(projectRoot, filePath);
+      const { fullPath } = await resolveEditPath(ctx.workspaceDir, filePath);
       const content = await fs.readFile(fullPath, "utf-8");
       const occurrences = countOccurrences(content, oldString);
 
