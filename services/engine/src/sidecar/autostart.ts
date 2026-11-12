@@ -95,10 +95,21 @@ export async function resolveSidecarBin(deps: Pick<AutostartDeps, "existsFn" | "
 // —— 进程内状态（spec 决策 5：仅内存，本进程 spawn 的 child 引用；
 // engine 崩溃侧由 sidecar 收编监控的既有语义兜底） ——
 let spawnedChild: ChildProcess | undefined;
+/**
+ * 在途自启（K21）：`stopSidecar` 需要等它收尾——自启链有多个 await
+ * （读配置 → 纳用探活 → 五档发现），关停可能落在 spawn 之前。
+ */
+let inFlightStart: Promise<void> | undefined;
+/** 关停标志（K21）：置位后自启在 spawn 前主动放弃，晚到 spawn 不产生孤儿 */
+let shuttingDown = false;
+/** 关停等在途自启的上限（K21）：超时只记 warn，不阻断退出 */
+const STOP_WAIT_START_MS = 5_000;
 
-/** 测试专用：清进程内 child 引用（不杀进程——测试用假 child 无真实进程） */
+/** 测试专用：清进程内 child/在途启动/关停标志（不杀进程——测试用假 child 无真实进程） */
 export function __resetAutostartForTest(): void {
   spawnedChild = undefined;
+  inFlightStart = undefined;
+  shuttingDown = false;
 }
 
 /** 测试专用：本进程是否有在管 child（smoke 断言真拉起用） */
@@ -107,12 +118,27 @@ export function __hasSpawnedChildForTest(): boolean {
 }
 
 /**
- * 自启唤醒（spec 决策 1/2/4）：开关缺省 false 直返（与现状恒等）；
+ * 自启唤醒（spec 决策 1/2/4；K21 起与关停同步）：开关缺省 false 直返（与现状恒等）；
  * 纳用优先——已有健康 sidecar 在跑直接纳用不重复 spawn；发现序全灭 warn
  * 降级；spawn 后**不等就绪**（健康检查自然接管，向量检索本按健康降级）；
  * spawn 'error' 记 error 一次不重试。任何内部失败只降级不抛出。
+ * 关停（`stopSidecar`）期间调用：入口直接放弃，且在途启动在 spawn 前再判一次。
  */
-export async function startSidecarIfEnabled(deps: AutostartDeps): Promise<void> {
+export function startSidecarIfEnabled(deps: AutostartDeps): Promise<void> {
+  if (shuttingDown) {
+    logger.info("[sidecar-autostart] 关停中，跳过自启（不 spawn）");
+    return Promise.resolve();
+  }
+  const run = runStartSidecar(deps);
+  inFlightStart = run;
+  const clear = () => {
+    if (inFlightStart === run) inFlightStart = undefined;
+  };
+  run.then(clear, clear);
+  return run;
+}
+
+async function runStartSidecar(deps: AutostartDeps): Promise<void> {
   let enabled = false;
   try {
     const config = await deps.configRepository.load();
@@ -131,6 +157,12 @@ export async function startSidecarIfEnabled(deps: AutostartDeps): Promise<void> 
   const bin = await resolveSidecarBin(deps);
   if (!bin) {
     logger.warn("[sidecar-autostart] sidecar 二进制发现序全灭（ZOME_SIDECAR_BIN / 仓内 target / PATH / cargo 均无），按 sidecar 缺席降级（引擎照常）");
+    return;
+  }
+
+  // K21：发现/探活期间可能已进入关停——spawn 前再判一次，主动放弃避免孤儿
+  if (shuttingDown) {
+    logger.info("[sidecar-autostart] 关停中，放弃拉起 sidecar（不 spawn）");
     return;
   }
 
@@ -198,10 +230,40 @@ async function terminateChild(child: ChildProcess, killAfterMs: number, spawnFn:
 }
 
 /**
- * 关停（engine shutdown 链调用）：两段式终止本进程 spawn 的 sidecar；
- * 全程不抛（浮空 promise 禁令——内部异常一律 warn 吞掉，不阻断退出）。
+ * 等在途自启收尾（K21）：带上限、永不 reject。超时只记 warn——晚到的 spawn
+ * 仍会在 spawn 前看到 shuttingDown 放弃，退出不被拖住。
  */
-export async function stopSidecar(opts?: { killAfterMs?: number; spawnFn?: typeof spawn }): Promise<void> {
+function waitForInFlightStart(waitMs: number): Promise<void> {
+  const inFlight = inFlightStart;
+  if (!inFlight) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      logger.warn(`[sidecar-autostart] 在途自启 ${waitMs}ms 内未结束，继续关停（晚到启动由关停标志兜底放弃）`);
+      resolve();
+    }, waitMs);
+    if (typeof timer === "object" && "unref" in timer) timer.unref();
+    const done = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    inFlight.then(done, done);
+  });
+}
+
+/**
+ * 关停（engine shutdown 链调用；K21 起与在途自启同步）：先置关停标志让晚到的
+ * spawn 主动放弃，再等正在进行的自启收尾（上限 `waitStartMs`，超时不阻断退出），
+ * 最后两段式终止本进程 spawn 的 sidecar；全程不抛（浮空 promise 禁令——内部
+ * 异常一律 warn 吞掉，不阻断退出）。
+ */
+export async function stopSidecar(opts?: {
+  killAfterMs?: number;
+  spawnFn?: typeof spawn;
+  /** 等在途自启的上限（K21；测试可注入小值，生产缺省 5s） */
+  waitStartMs?: number;
+}): Promise<void> {
+  shuttingDown = true;
+  await waitForInFlightStart(opts?.waitStartMs ?? STOP_WAIT_START_MS);
   const child = spawnedChild;
   spawnedChild = undefined;
   if (!child) return;

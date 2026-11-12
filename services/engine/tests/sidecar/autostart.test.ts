@@ -247,6 +247,68 @@ describe("stopSidecar 两段式关停（决策 5）", () => {
   });
 });
 
+describe("自启与关停同步（K21）", () => {
+  /** 延迟放行的 existsFn：让自启链停在发现序（spawn 之前），构造关停与自启的交错窗口 */
+  function gatedExists() {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const existsFn = async (p: string): Promise<boolean> => {
+      if (p === "/opt/sidecar") {
+        await gate;
+        return true;
+      }
+      return false;
+    };
+    return { release: () => release(), existsFn };
+  }
+
+  it("启动在途时关停：stop 等在途启动结束，自启在 spawn 前放弃（无孤儿）", async () => {
+    const info = vi.spyOn(logger, "info").mockImplementation(() => {});
+    const gated = gatedExists();
+    const deps = makeDeps({ envBin: "/opt/sidecar", existsFn: gated.existsFn });
+
+    const startP = startSidecarIfEnabled(deps);
+    // 自启链走到发现序（await exists 挂起在 gate），此时尚未 spawn
+    await new Promise((r) => setTimeout(r, 0));
+    expect(deps.spawnCalls).toHaveLength(0);
+
+    let stopSettled = false;
+    const stopP = stopSidecar({ waitStartMs: 500 }).then(() => {
+      stopSettled = true;
+    });
+    // 在途启动未结束：stop 必须还在等（不返回）
+    await new Promise((r) => setTimeout(r, 10));
+    expect(stopSettled).toBe(false);
+
+    gated.release();
+    await stopP;
+    await startP;
+
+    expect(stopSettled).toBe(true);
+    expect(deps.spawnCalls).toHaveLength(0); // 关停标志生效：晚到的自启主动放弃，无孤儿
+    expect(info.mock.calls.some((c) => String(c[0]).includes("放弃拉起"))).toBe(true);
+  });
+
+  it("在途启动超过等待上限：stop 记 warn 继续，晚到自启仍放弃 spawn（无孤儿）", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const gated = gatedExists();
+    const deps = makeDeps({ envBin: "/opt/sidecar", existsFn: gated.existsFn });
+
+    const startP = startSidecarIfEnabled(deps);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(deps.spawnCalls).toHaveLength(0);
+
+    await stopSidecar({ waitStartMs: 10 });
+    expect(warn.mock.calls.some((c) => String(c[0]).includes("在途自启"))).toBe(true);
+
+    gated.release();
+    await startP;
+    expect(deps.spawnCalls).toHaveLength(0);
+  });
+});
+
 describe("config 面：sidecarAutoStart 读写（决策 1 默认 false 恒等）", () => {
   let tmpDir: string;
   let originalDataDir: string | undefined;
