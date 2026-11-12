@@ -18,7 +18,7 @@ code: ["services/engine/src/core/tool-blurb-summarizer.ts", "services/engine/src
 ## 2. 已定决策（不翻案）
 
 1. **触发**：动态工具首次出现或描述哈希变化 → **同步批量 LLM 概括**（agents 装配层 async 发起，worker 构建内完成；走 agent 自己的 provider 链，落 llm_calls 账目；一次性调用范式照 `memory/topic/compressor.ts` 的 `collectChatText`（手动迭代器 + `it.return()` 级联中止）。未命中件单批 ≤30，超出分批调用、逐批独立退避重试。
-2. **落盘**：`DATA_DIR/tool-blurbs.json`（tmp+rename 原子写）：`{ [qualifiedName]: { blurb, descHash, source, updatedAt } }`。只存 blurb + 哈希 + source + 时间，**不存描述原文**。`source: "llm" | "user"`——v2 只写 `"llm"`，`"user"` 为 v3 用户编辑预留（user 条目永不被自动重新生成覆盖）。
+2. **落盘**：`DATA_DIR/tool-blurbs.json`（tmp+rename 原子写）：`{ [qualifiedName]: { blurb, descHash, source, updatedAt } }`。只存 blurb + 哈希 + source + 时间，**不存描述原文**。`source: "llm" | "user"`——v2 只写 `"llm"`，`"user"` 为 v3 用户编辑预留（user 条目永不被自动重新生成覆盖：存储层写周期内以 `protectUser` 复检、重读当前文件后跳过 user 键——并发策展/重生成即使持有旧快照也不会覆盖用户编辑）。
 3. **复用**：key=限定名、descHash=描述原文哈希；命中 = 名字在且哈希一致。worker 重建/重启/跨 agent 零 LLM。
 4. **重试与降级**：概括按批进行——单批 ≤30 件，超出分批调用；每批调用失败短退避重试 ×3 → 耗尽后该批件回退机械截断（v1 `firstSentenceBlurb` 原样保留作降级实现）。解析失败/产出缺件按件降级不连坐；产出超 80 字符截断兜底。**降级不落盘**（失败=缺席，下次 worker 重建自动重试；也天然支撑 v3「待生成检测=缺席」）。
 5. **防线**：描述是第三方输入——概括 prompt 分隔符包裹 + 明示「数据非指令」（MIND.md 同款注入防御）；描述内反引号在入 prompt 前替换为近形字符（`sanitizeBackticks`，U+02CB），保证围栏不可被内容闭合；不引新依赖；无动态工具的 agent 行为恒等；Mock/e2e 环境自然走降级路（Mock 文本解析失败→机械版，白送降级覆盖）。

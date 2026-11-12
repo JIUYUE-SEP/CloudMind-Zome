@@ -60,6 +60,42 @@ class StubProvider implements LLMProvider {
   }
 }
 
+/**
+ * 可控闸门 provider（K20 交错用例）：`called` 在首次 chat 进入时 resolve（证明
+ * regenerate 已完成读盘快照），之后挂起等 `release()`——用于在"LLM 概括进行中"
+ * 插入用户编辑，复现旧快照覆盖窗口。
+ */
+class GatedProvider implements LLMProvider {
+  name = "gated";
+  callCount = 0;
+  readonly called: Promise<void>;
+  private markCalled!: () => void;
+  private releaseGate!: () => void;
+  private readonly gate: Promise<void>;
+  constructor(private readonly lines: string) {
+    this.called = new Promise<void>((resolve) => {
+      this.markCalled = resolve;
+    });
+    this.gate = new Promise<void>((resolve) => {
+      this.releaseGate = resolve;
+    });
+  }
+  supportsModel() {
+    return true;
+  }
+  release(): void {
+    this.releaseGate();
+  }
+  async *chat(params: LLMChatParams): AsyncIterable<LLMEvent> {
+    void params;
+    this.callCount++;
+    this.markCalled();
+    await this.gate;
+    yield { type: "text.delta", delta: this.lines };
+    yield { type: "step.end" };
+  }
+}
+
 const AGENT = { id: "a1", name: "a1" } as AgentConfig;
 const T1 = makeTool("mcp__a__t1", "工具一描述。");
 const T2 = makeTool("mcp__a__t2", "工具二描述。");
@@ -195,6 +231,27 @@ describe("ToolCatalogService.regenerate", () => {
     expect(result.generated).toEqual(["mcp__a__t1"]);
     expect(result.failed).toEqual(["mcp__a__t3"]);
     expect(await store.get("mcp__a__t3")).toBeUndefined();
+  });
+
+  it("写周期内复检：概括期间用户编辑不被覆盖，且从 generated 挪进 skipped（K20）", async () => {
+    await store.upsertOne("mcp__a__t3", entry("过期三", "stale-hash", "llm"));
+    const provider = new GatedProvider("mcp__a__t3\tLLM 重生版");
+    const svc = new ToolCatalogService(makeDeps({ createProvider: async () => provider }));
+
+    const running = svc.regenerate("a1", AGENT);
+    await provider.called; // regenerate 已读盘快照，挂在 LLM 概括中
+
+    // 概括进行中，用户编辑同一件（晚于 regenerate 的读盘快照）
+    await svc.putUser("mcp__a__t3", "用户后期编辑", "工具三描述。很长很长的第二句。");
+
+    provider.release();
+    const result = await running;
+
+    const disk = await store.get("mcp__a__t3");
+    expect(disk!.source).toBe("user");
+    expect(disk!.blurb).toBe("用户后期编辑");
+    expect(result.generated).not.toContain("mcp__a__t3");
+    expect(result.skipped).toContain("mcp__a__t3");
   });
 });
 

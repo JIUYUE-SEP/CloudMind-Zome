@@ -65,7 +65,7 @@ L1 新段「# 按需工具」，每行一条：`- <限定名> — <首句描述>
 ## 4. 机制细部
 
 ### 4.1 一轮的完整生命周期
-1. worker 构造：内置 15 件 schema 全量 + loaded 动态工具 schema → toolDescriptions；动态工具（未 loaded）→ 目录段文本进 L1。
+1. worker 构造：内置 15 件 schema 全量 + loaded 动态工具 schema → toolDescriptions；动态工具（未 loaded）→ 目录段文本进 L1。目录行的 blurb 由 `ensureBlurbs` 策展（定义见 §8《动态工具 blurb LLM 策展》）；落盘经 `ToolBlurbStore.upsert(..., { protectUser: true })` 在同一写周期内复检——用户编辑过的条目被跳过，不会被自动策展覆盖。
 2. pipeline.assemble：schemas 走 core/ext 分流（loaded 动态工具 = ext）；目录段属 L1 永不裁。
 3. 模型从 L1 目录发现需要的工具 → 调 `load_tool`（轮内某 step）。
 4. execute 更新 loaded set + 返回全文；下一 step 的 stepInput.tools 含该工具 schema。

@@ -47,6 +47,42 @@ class StubProvider implements LLMProvider {
   }
 }
 
+/**
+ * 可控闸门 provider（K20 交错用例）：`called` 在首次 chat 进入时 resolve（证明
+ * ensureBlurbs 已完成读盘快照），之后挂起等 `release()`——用于在"LLM 概括进行中"
+ * 插入用户编辑，复现旧快照覆盖窗口。
+ */
+class GatedProvider implements LLMProvider {
+  name = "gated";
+  callCount = 0;
+  readonly called: Promise<void>;
+  private markCalled!: () => void;
+  private releaseGate!: () => void;
+  private readonly gate: Promise<void>;
+  constructor(private readonly lines: string) {
+    this.called = new Promise<void>((resolve) => {
+      this.markCalled = resolve;
+    });
+    this.gate = new Promise<void>((resolve) => {
+      this.releaseGate = resolve;
+    });
+  }
+  supportsModel() {
+    return true;
+  }
+  release(): void {
+    this.releaseGate();
+  }
+  async *chat(params: LLMChatParams): AsyncIterable<LLMEvent> {
+    void params;
+    this.callCount++;
+    this.markCalled();
+    await this.gate;
+    yield { type: "text.delta", delta: this.lines };
+    yield { type: "step.end" };
+  }
+}
+
 describe("DynamicToolLoader blurb 策展（spec 决策 1-5）", () => {
   it("首次出现：一次调用，LLM blurb 进 catalog，成功件落盘 source:llm", async () => {
     const loader = new DynamicToolLoader([makeTool("mcp__a__t1", "一个很长的描述。第二句。")]);
@@ -140,5 +176,64 @@ describe("DynamicToolLoader blurb 策展（spec 决策 1-5）", () => {
     await loader.ensureBlurbs(provider, "m", store);
     expect(provider.callCount).toBe(0);
     await expect(fs.access(store.filePath)).rejects.toThrow();
+  });
+
+  it("并发用户编辑不被覆盖：写周期内复检 user 条目（K20）", async () => {
+    const desc = "一个很长的描述。第二句。";
+    const loader = new DynamicToolLoader([makeTool("mcp__a__t1", desc)]);
+    const provider = new GatedProvider("mcp__a__t1\tLLM 版不该落盘");
+
+    const running = loader.ensureBlurbs(provider, "m", store);
+    await provider.called; // 读盘快照已完成，挂在 LLM 概括中
+    expect(provider.callCount).toBe(1);
+
+    // 概括进行中，用户编辑同一件（晚于 ensureBlurbs 的读盘快照）
+    await store.upsertOne("mcp__a__t1", {
+      blurb: "用户手写版",
+      descHash: descHashOf(desc),
+      source: "user",
+      updatedAt: new Date().toISOString(),
+    });
+
+    provider.release();
+    await running;
+
+    const disk = await store.get("mcp__a__t1");
+    expect(disk!.source).toBe("user");
+    expect(disk!.blurb).toBe("用户手写版");
+    // 被写周期挡下的 LLM 版也从本 worker 内存映射回正为 user 版
+    expect(loader.catalog()[0]!.blurb).toBe("用户手写版");
+  });
+
+  it("upsert(protectUser) 跳过 user 条目并返回被跳过名单；不传时照常覆盖（K20）", async () => {
+    await store.upsertOne("mcp__a__t1", {
+      blurb: "用户手写版",
+      descHash: "hash",
+      source: "user",
+      updatedAt: "2026-08-26T00:00:00.000Z",
+    });
+
+    const skipped = await store.upsert(
+      [
+        [
+          "mcp__a__t1",
+          { blurb: "LLM 自动版", descHash: "hash", source: "llm", updatedAt: "2026-11-12T00:00:00.000Z" },
+        ],
+      ],
+      { protectUser: true },
+    );
+    expect(skipped).toEqual(["mcp__a__t1"]);
+    expect((await store.get("mcp__a__t1"))!.source).toBe("user");
+    expect((await store.get("mcp__a__t1"))!.blurb).toBe("用户手写版");
+
+    // putUser 路径不传 protectUser：用户再次编辑可覆盖旧 user 条目
+    const notSkipped = await store.upsertOne("mcp__a__t1", {
+      blurb: "用户再编辑版",
+      descHash: "hash",
+      source: "user",
+      updatedAt: "2026-11-12T00:01:00.000Z",
+    });
+    expect(notSkipped).toEqual([]);
+    expect((await store.get("mcp__a__t1"))!.blurb).toBe("用户再编辑版");
   });
 });

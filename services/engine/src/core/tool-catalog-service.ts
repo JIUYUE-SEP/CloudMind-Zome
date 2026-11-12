@@ -128,6 +128,8 @@ export class ToolCatalogService {
    * names（限定名或 skill:<name>）时只碰名录内非 user 件——user 跳过、
    * 非本 agent 名录进 failed。dynamic 件概括工具描述、skill: 件概括作者行
    * （同一 summarizer）；成功件 upsert source:"llm"，缺件进 failed 不落盘。
+   * 落盘经 `protectUser` 在写周期内复检（K20）：读盘→概括期间用户编辑的条目
+   * 不被覆盖，被挡下的件从 generated 挪进 skipped（返回口径与预过滤一致）。
    */
   async regenerate(agentId: string, config: AgentConfig, names?: string[]): Promise<RegenerateResult> {
     const disk = await this.deps.store.getAll();
@@ -182,7 +184,17 @@ export class ToolCatalogService {
         upserts.push([p.key, { blurb, descHash: descHashOf(p.description), source: "llm", updatedAt: now }]);
         generated.push(p.key);
       }
-      await this.deps.store.upsert(upserts);
+      const writeSkipped = await this.deps.store.upsert(upserts, { protectUser: true });
+      if (writeSkipped.length > 0) {
+        // 写周期内复检挡下的 user 条目：实际未生成，从 generated 挪进 skipped
+        const writeSkippedSet = new Set(writeSkipped);
+        for (let i = generated.length - 1; i >= 0; i--) {
+          if (writeSkippedSet.has(generated[i]!)) generated.splice(i, 1);
+        }
+        for (const key of writeSkipped) {
+          if (!skipped.includes(key)) skipped.push(key);
+        }
+      }
     }
     return { generated, failed, skipped };
   }

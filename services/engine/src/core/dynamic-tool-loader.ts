@@ -104,6 +104,9 @@ export class DynamicToolLoader {
    * 凑一批 LLM 概括 → 成功件落盘（source:"llm"）+ 填内存映射；
    * **降级件（调用失败/解析缺件）不写盘不写映射**——失败=缺席，下次 worker
    * 重建自动重试。无动态工具：零调用零落盘（恒等）。
+   * 落盘经 `protectUser` 在写周期内复检（K20）：读盘→概括期间用户编辑的条目
+   * 不被覆盖；被挡下的件改用最新 user 版回正内存映射（本 worker 目录段不显示
+   * 已被放弃的 LLM 版）。
    */
   async ensureBlurbs(provider: LLMProvider, model: string, store: ToolBlurbStore): Promise<void> {
     if (this.dynamicTools.size === 0) return;
@@ -132,7 +135,15 @@ export class DynamicToolLoader {
         { blurb, descHash: descHashOf(item.description), source: "llm", updatedAt: now },
       ]);
     }
-    await store.upsert(upserts);
+    const skipped = await store.upsert(upserts, { protectUser: true });
+    if (skipped.length > 0) {
+      // 写周期内被 user 条目挡下：以磁盘最新 user 版为准回正本 worker 内存映射
+      const latest = await store.getAll();
+      for (const name of skipped) {
+        const entry = latest[name];
+        if (entry) this.llmBlurbs.set(name, entry.blurb);
+      }
+    }
   }
 
   /** 未 loaded 动态工具的目录条目（注册序） */

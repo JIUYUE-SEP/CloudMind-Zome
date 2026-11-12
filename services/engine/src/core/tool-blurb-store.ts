@@ -19,6 +19,20 @@ export interface ToolBlurbEntry {
 
 export type ToolBlurbFile = Record<string, ToolBlurbEntry>;
 
+/** 写周期选项（K20）：`protectUser=true` 时在同一写周期内复检 user 条目并跳过 */
+export interface ToolBlurbUpsertOptions {
+  protectUser?: boolean;
+}
+
+/**
+ * 写周期队列（按文件路径、模块级）：装配面可能各持一个 ToolBlurbStore 实例
+ * （`plugins/agents` 与 `plugins/http` 各 new 一个），实例级锁覆盖不了跨实例
+ * 并发——按文件路径串行才能保证「读最新 → 过滤 user → 写」这个读-改-写周期
+ * 不被其它实例交错。与 DocumentStore 的写队列同模式：写操作排队，失败不堵
+ * 后续周期（队列只认 settle 不认成败）。
+ */
+const writeCycleQueues = new Map<string, Promise<void>>();
+
 /** 描述原文哈希（复用命中键）：sha1 截 12 */
 export function descHashOf(description: string): string {
   return createHash("sha1").update(description).digest("hex").slice(0, 12);
@@ -28,7 +42,8 @@ export function descHashOf(description: string): string {
  * tool-blurbs.json 存储层：DocumentStore 同款 tmp+rename 原子写；
  * 损坏 .corrupt 隔离 + 空态启动（照 topic-state 先例）——坏文件绝不静默覆盖，
  * 也绝不让它炸 worker 装配（blurb 是可再生缓存，空态重算即可）。
- * store 为全局单例（plugins 装配面提供），单写者语义下 upsert 读-改-写合并足够。
+ * 装配面非单例（agents / http 插件各持一个实例），upsert 的读-改-写周期
+ * 由模块级按文件路径写队列串行（见 writeCycleQueues）。
  */
 export class ToolBlurbStore {
   private readonly store: DocumentStore<ToolBlurbFile>;
@@ -39,6 +54,21 @@ export class ToolBlurbStore {
 
   get filePath(): string {
     return this.store.filePath;
+  }
+
+  /** 读-改-写周期串行化（整体入同一队列槽位；失败不堵后续周期） */
+  private enqueueWriteCycle(op: () => Promise<void>): Promise<void> {
+    const prev = writeCycleQueues.get(this.store.filePath) ?? Promise.resolve();
+    const next = prev.then(op, op);
+    writeCycleQueues.set(this.store.filePath, next);
+    // 队列尾部 settle 后清理，避免 Map 随文件数无限增长
+    const cleanup = () => {
+      if (writeCycleQueues.get(this.store.filePath) === next) {
+        writeCycleQueues.delete(this.store.filePath);
+      }
+    };
+    next.then(cleanup, cleanup);
+    return next;
   }
 
   /** 全量读取；文件不存在/损坏（已隔离）返回空表 */
@@ -75,16 +105,40 @@ export class ToolBlurbStore {
     return (await this.getAll())[name];
   }
 
-  /** 合并写入（读-改-写；全局单例单写者语义） */
-  async upsert(entries: Array<[string, ToolBlurbEntry]>): Promise<void> {
-    if (entries.length === 0) return;
-    const current = await this.getAll();
-    for (const [name, entry] of entries) current[name] = entry;
-    await this.store.writeJson(current);
+  /**
+   * 合并写入（读-改-写在同一写周期内完成）：
+   * `protectUser: true` 时在写周期内**重读当前文件**，`source:"user"` 的键跳过
+   * 不覆盖并返回被跳过名单——并发策展/重生成即使持有旧快照，也不会覆盖用户
+   * 在此期间的编辑；`putUser` 不传该选项（用户编辑本身允许覆盖）。
+   */
+  async upsert(
+    entries: Array<[string, ToolBlurbEntry]>,
+    opts?: ToolBlurbUpsertOptions,
+  ): Promise<string[]> {
+    if (entries.length === 0) return [];
+    const skipped: string[] = [];
+    await this.enqueueWriteCycle(async () => {
+      const current = await this.getAll();
+      let changed = false;
+      for (const [name, entry] of entries) {
+        if (opts?.protectUser === true && current[name]?.source === "user") {
+          skipped.push(name);
+          continue;
+        }
+        current[name] = entry;
+        changed = true;
+      }
+      if (changed) await this.store.writeJson(current);
+    });
+    return skipped;
   }
 
-  /** 单件写（v3 用户编辑用，读-改-写合并同款） */
-  async upsertOne(name: string, entry: ToolBlurbEntry): Promise<void> {
-    await this.upsert([[name, entry]]);
+  /** 单件写（v3 用户编辑用；options 透传 upsert，putUser 不传 protectUser） */
+  async upsertOne(
+    name: string,
+    entry: ToolBlurbEntry,
+    opts?: ToolBlurbUpsertOptions,
+  ): Promise<string[]> {
+    return this.upsert([[name, entry]], opts);
   }
 }

@@ -19,7 +19,7 @@ code: ["services/engine/src/core/tool-catalog-service.ts", "services/engine/src/
 
 1. **状态模型**（GET 目录返回每件的 status）：
    - `llm`：LLM 策展命中（哈希一致）；
-   - `user`：用户编辑命中（永不被自动覆盖——含描述哈希变化时，v2 已埋）；
+   - `user`：用户编辑命中（永不被自动覆盖——含描述哈希变化时，v2 已埋；存储层写周期内以 `protectUser` 复检并重读当前文件，并发策展/重生成不会覆盖用户编辑）；
    - `missing`：无条目（生成失败/从未生成=待生成）；
    - `stale`：有条目但描述哈希已变（llm 源过期）。管理面照常展示 stale 条目并标 stale；L1 侧在 worker 下次装配时自动重生成，失败回落机械版 blurb（**不会直接使用 stale 条目**）。
 2. **skill 覆盖层**：skill 简介纳入 blurb 存储，key = `skill:<name>` 命名空间（v2 预留扩展位启用）；L1 skill 目录行（`plugins/agents/index.ts` 的 L1 技能目录段构造处）命中覆盖条目（llm/user）则用覆盖行，否则作者元数据行。**SKILL.md 原文永不动**。skill 不自动 LLM 概括（作者行够用），仅在用户点重生成时概括其描述。
