@@ -12,6 +12,7 @@ import { LLMCallRepository } from "../../src/memory/repositories/llm-call.js";
 import { ConfigRepository } from "../../src/config/repository.js";
 import { SessionRepository } from "../../src/conductor/repository.js";
 import { BlueprintRepository } from "../../src/blueprint/repository.js";
+import { SchedulerRepository } from "../../src/scheduler/repository.js";
 import type { ApiContext } from "../../src/api/context.js";
 import type { FastifyInstance } from "fastify";
 import { restoreDataDir } from "../helpers/env.js";
@@ -131,6 +132,98 @@ describe("Scheduler API", () => {
       .send({ prompt: "x" });
     expect(res.status).toBe(404);
     expect(res.body.error).toBe("Agent not found");
+    await app.close();
+  });
+
+  // ---- K18（OP-0003）：PUT /scheduler 运行时参数校验（enabled 类型 / 空串） ----
+
+  /** K18 夹具：建一个默认启用的任务（POST 校验已保证合法） */
+  async function createTask(app: FastifyInstance): Promise<string> {
+    const createRes = await authedRequest(app.server).post("/scheduler/a1").send({
+      description: "task",
+      prompt: "do it",
+      cron: "0 9 * * *",
+    });
+    expect(createRes.status).toBe(200);
+    expect(createRes.body.enabled).toBe(true);
+    return createRes.body.id as string;
+  }
+
+  it("K18：PUT enabled 传字符串 \"false\" → 400 且不落盘（任务仍启用）", async () => {
+    const app = await makeApp();
+    const taskId = await createTask(app);
+
+    // "false" 字符串是 truthy：修前会落盘并让 tick 继续触发，用户以为关了
+    const res = await authedRequest(app.server)
+      .put(`/scheduler/a1/${taskId}`)
+      .send({ enabled: "false" });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe("enabled must be a boolean");
+
+    // 落盘校验：直接读盘（等价重启后读），enabled 仍是 boolean true
+    const persisted = await new SchedulerRepository("a1").get(taskId);
+    expect(persisted?.enabled).toBe(true);
+    expect(typeof persisted?.enabled).toBe("boolean");
+    await app.close();
+  });
+
+  it("K18：PUT enabled 传 0/null → 400（非 boolean 一律拒绝）", async () => {
+    const app = await makeApp();
+    const taskId = await createTask(app);
+
+    for (const enabled of [0, null]) {
+      const res = await authedRequest(app.server)
+        .put(`/scheduler/a1/${taskId}`)
+        .send({ enabled });
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe("enabled must be a boolean");
+    }
+
+    const persisted = await new SchedulerRepository("a1").get(taskId);
+    expect(persisted?.enabled).toBe(true);
+    await app.close();
+  });
+
+  it("K18：PUT 空/纯空白 description、prompt → 400 且不落盘", async () => {
+    const app = await makeApp();
+    const taskId = await createTask(app);
+
+    for (const patch of [
+      { description: "" },
+      { description: "   " },
+      { prompt: "" },
+      { prompt: " \t " },
+    ]) {
+      const res = await authedRequest(app.server)
+        .put(`/scheduler/a1/${taskId}`)
+        .send(patch);
+      expect(res.status).toBe(400);
+      expect(res.body.error).toMatch(/^(description|prompt) must be a non-empty string$/);
+    }
+
+    const persisted = await new SchedulerRepository("a1").get(taskId);
+    expect(persisted?.description).toBe("task");
+    expect(persisted?.prompt).toBe("do it");
+    await app.close();
+  });
+
+  it("K18：PUT 合法 boolean 与非空串 → 200 且落盘正确", async () => {
+    const app = await makeApp();
+    const taskId = await createTask(app);
+
+    const res = await authedRequest(app.server)
+      .put(`/scheduler/a1/${taskId}`)
+      .send({ enabled: false, description: "更新后的任务", prompt: "继续干活" });
+    expect(res.status).toBe(200);
+    expect(res.body.enabled).toBe(false);
+    expect(res.body.description).toBe("更新后的任务");
+    expect(res.body.prompt).toBe("继续干活");
+
+    const persisted = await new SchedulerRepository("a1").get(taskId);
+    expect(persisted?.enabled).toBe(false);
+    expect(typeof persisted?.enabled).toBe("boolean");
+    expect(persisted?.description).toBe("更新后的任务");
+    expect(persisted?.prompt).toBe("继续干活");
     await app.close();
   });
 });

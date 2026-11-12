@@ -105,7 +105,7 @@ Swagger UI 端点本身受全局 Bearer 保护（浏览器直开 401，见上「
 - `POST /compute/providers` — 创建 Provider（`models` 数组逐型号走白名单校验；**重复 id 返回 409**）
 - `PUT /compute/providers/:id` — 更新 Provider（改 baseUrl/apiKey/apiMode/超时后，引用它的**主算力链 / fallback 链** worker 会被退役重建，下一次调用即生效）
 - `DELETE /compute/providers/:id` — 删除 Provider（引用它的**主算力链 / fallback 链** worker 一并退役；主链删除后相关 agent 报"Provider 不存在"明确错误，不会回落旧快照。`embedderProviderId` / `imageProviderId` 引用不触发退役：配置变更下次 worker 重建生效；删除后嵌入静默降 Mock、生图报未配置）
-- `POST /compute/providers/:id/test` — 测试 Provider 连接
+- `POST /compute/providers/:id/test` — 测试 Provider 连接（两个协议分支均以 30s 为总时长上限：`provider.requestTimeout ?? 30_000`；OpenAI 分支 `maxRetries: 0`，不套用对话链路的空闲超时语义）
 - `GET /compute/usage` — 获取用量统计。实时扫描 `DATA_DIR/agents/*/llm_calls.jsonl`（逐行流式读，无 100MB 上限；不缓存）。响应骨架 `{ dates, tokens, byAgent }`：`dates: [{ date, promptTokens, completionTokens, calls, errorCalls }]`（`date` 为本地时区 `YYYY-MM-DD`）、`tokens: [{ provider, providerId?, model, promptTokens, completionTokens, calls }]`（聚合键为 `providerId ?? provider` + model；`providerId` 仅新记录携带，缺省 provider 记 `"unknown"`）、`byAgent: [{ agentId, promptTokens, completionTokens, calls }]`。仅统计 token 用量，不折算费用；token 为 0 的历史记录照常计入调用数
 - `POST /compute/providers/:id/models` — 为 Provider 添加模型（字段同 `buildModelFromBody` 白名单校验；型号 id 已存在返回 409）
 - `PUT /compute/providers/:id/models/:modelId` — 更新模型（`id` 不可改；`apiMode` 接受三族值，传 `null` 表示显式清除型号级覆盖、回退 provider 级）
@@ -191,7 +191,7 @@ Swagger UI 端点本身受全局 Bearer 保护（浏览器直开 401，见上「
 
 - `GET /scheduler/:agentId` — 列出 Agent 的定时任务
 - `POST /scheduler/:agentId` — 创建定时任务
-- `PUT /scheduler/:agentId/:taskId` — 更新任务
+- `PUT /scheduler/:agentId/:taskId` — 更新任务（`enabled` 出现必须为 `boolean`、`description` / `prompt` 出现必须 trim 后非空，否则 400；cron 合法性与未知字段行为不变）
 - `DELETE /scheduler/:agentId/:taskId` — 删除任务
 
 ### Plans

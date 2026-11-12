@@ -4,6 +4,11 @@ import { SchedulerRepository } from "../../scheduler/repository.js";
 import { computeNextRun } from "../../scheduler/engine.js";
 import { isValidAgentId } from "@cloudmind/shared";
 
+/** K18（OP-0003）：运行时非空字符串判定（trim 后非空；类型断言不构成校验） */
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.trim() !== "";
+}
+
 export async function registerSchedulerRoutes(app: FastifyInstance, context: ApiContext) {
   app.get("/scheduler/:agentId", {
     schema: { summary: "List scheduled tasks for an agent", tags: ["scheduler"] },
@@ -62,6 +67,20 @@ export async function registerSchedulerRoutes(app: FastifyInstance, context: Api
     const repo = new SchedulerRepository(agentId);
     const task = await repo.get(taskId);
     if (!task) return reply.status(404).send({ error: "Task not found" });
+
+    // K18（OP-0003）：类型断言不是运行时校验——PUT 与 POST 同口径补校验：
+    // - enabled 若出现必须是 boolean（"false" 字符串是 truthy，落盘后 tick 的 `!task.enabled` 为假 → 任务继续触发）；
+    // - description / prompt 若出现必须 trim 后非空（空串落盘后到点会以空消息触发一轮 LLM 调用）。
+    // 校验失败一律 400 且在任何字段 mutate 之前返回，不触碰落盘。
+    if (body.enabled !== undefined && typeof body.enabled !== "boolean") {
+      return reply.status(400).send({ error: "enabled must be a boolean" });
+    }
+    if (body.description !== undefined && !isNonEmptyString(body.description)) {
+      return reply.status(400).send({ error: "description must be a non-empty string" });
+    }
+    if (body.prompt !== undefined && !isNonEmptyString(body.prompt)) {
+      return reply.status(400).send({ error: "prompt must be a non-empty string" });
+    }
 
     if (body.description !== undefined) task.description = body.description;
     if (body.prompt !== undefined) task.prompt = body.prompt;
