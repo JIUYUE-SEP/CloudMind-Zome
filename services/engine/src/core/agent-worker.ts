@@ -120,6 +120,15 @@ export const HANDOFF_RESUME_SEPARATOR = "\n\n----------\n\n";
 
 export type AgentWorkerStatus = "idle" | "busy" | "paused";
 
+/**
+ * K16（C1-04）：消息仓库的可选回滚能力——MessageRepository 实现 `removeByIds`
+ * （DocumentStore 原子过滤重写，只删不归档）。刻意保持可选：接口不强制测试桩
+ * 等实现提供，调用方按能力探测（缺能力时回滚降级为 warn，不改变失败语义）。
+ */
+type MessageRepositoryWithRollback = IMessageRepository & {
+  removeByIds?(ids: string[]): Promise<void>;
+};
+
 export interface AgentWorkerConfig {
   agentId: string;
   model: string;
@@ -725,6 +734,32 @@ export class AgentWorker {
   }
 
   /**
+   * K16（C1-04）：step 落盘中途失败的回滚——按本 step 已成功写入的消息 id 删除。
+   * 仓库实现提供 removeByIds（MessageRepository 的原子过滤重写）时真正删除；
+   * 测试桩 / 旧实现没提供时只记 warn。回滚自身失败同样只 warn：原始落盘错误
+   * 才是调用方 catch 的失败语义，不能被回滚失败掩盖。
+   */
+  private async rollbackPartialStep(ids: string[]): Promise<void> {
+    if (ids.length === 0) return;
+    const repo: MessageRepositoryWithRollback = this.config.messageRepository;
+    if (typeof repo.removeByIds !== "function") {
+      logger.warn(
+        { agentId: this.config.agentId, messageIds: ids },
+        "[agent-worker] step 落盘中途失败但消息仓库不支持 removeByIds，已写消息未回滚",
+      );
+      return;
+    }
+    try {
+      await repo.removeByIds(ids);
+    } catch (rollbackErr) {
+      logger.warn(
+        { err: rollbackErr, agentId: this.config.agentId, messageIds: ids },
+        "[agent-worker] step 落盘失败回滚未完成，已写消息可能残留",
+      );
+    }
+  }
+
+  /**
    * 话题状态落盘（P1-2）：在 turn 边界把开放话题快照写入 topic-state.json。
    * await 而非 fire-and-forget：保证进程收到退出信号时状态已落盘，也避免
    * 异步写句柄飘进测试清理/目录删除的窗口。写失败不阻断对话主流程，
@@ -1230,8 +1265,19 @@ export class AgentWorker {
           // 瞬态回合（蓝图）：不走热存储与话题状态，调用方自行收集产出
           //（瞬态不发 turn/step——载荷语义是"已落盘"，瞬态设计不落盘）
           if (job.ephemeral) return;
-          for (const msg of msgs) {
-            await this.config.messageRepository.append({ ...msg, sessionId });
+          // K16（C1-04）：step 落盘要么全写、要么全不写——逐条 append 中途失败
+          // （磁盘满 / EPERM 超退避 / 目录被删）时，按本 step 已成功写入的 id
+          // 回滚删除，避免残留不属于任何完整 step 的"幽灵消息"（不进话题快照、
+          // 永不归档/压缩，且每轮进 L3）。回滚失败只 warn，原始错误照常上抛。
+          const appendedIds: string[] = [];
+          try {
+            for (const msg of msgs) {
+              await this.config.messageRepository.append({ ...msg, sessionId });
+              appendedIds.push(msg.id);
+            }
+          } catch (err) {
+            await this.rollbackPartialStep(appendedIds);
+            throw err;
           }
           // M-b：step 落盘即并入开放话题快照——崩溃打在 onStepAppended 与
           // onTurnAppended 之间时（P1-6 尾巴），已落盘 step 也在对账视野内

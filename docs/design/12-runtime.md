@@ -50,6 +50,7 @@ code: ["services/engine/src/core/agent-worker.ts", "services/engine/src/core/rea
 - **降级协议口径（S2/F1）**：`ResilientLLMProvider.protocol` 跟随当前活跃 provider——降级到不同协议的备用后预检口径跟着换；每次 chat 调用开始与 finally 双复位回主 provider，新回合预检读到的仍是主协议（`provider/resilient.ts`）
 - **不变量（R2）**：`protocol()` 是单值口径（绑定 Router.defaultModel 生效协议），runTurn 必须以 provider.defaultModel 发起；传入其他型号时 warn 一次留痕、不 crash（`core/react/turn.ts` + `provider/protocols/index.ts`）
 - **撞顶 = 换班移交**：水位撞顶不静默死亡，产出交接书并走自动续跑（见本文 §3）
+- **step 落盘回滚（K16）**：每个 ReAct step 由 `onStepAppended` 逐条 append；任一条落盘失败即按本 step 已成功写入的消息 id 回滚（`memory/repositories/message.ts` 的 `removeByIds`，DocumentStore 原子过滤重写、只删不归档）——本 step 要么全落盘、要么全不落盘（热存储只含完整 step，即不变量 #3 的失败路径）；回滚自身失败只 warn，原始落盘错误照常上抛中止回合（`core/agent-worker.ts` onStepAppended / rollbackPartialStep）。
 - **流式事件**（`LLMEvent`，`provider/types.ts`）：
   - `thinking.delta` — 推理内容（折叠显示）
   - `text.delta` — 正文内容

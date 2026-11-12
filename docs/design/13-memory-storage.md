@@ -52,6 +52,8 @@ code: ["services/engine/src/plugins/memory/document-store.ts", "services/engine/
 
 `POST /agents/:id/topics/:topicId/restore` 把归档原文写回热存储且**保留归档行**（双轨各归其位）→ 跨存储读按「热存储优先」同 id 去重（`memory/repositories/message.ts` 的 P4-d 去重）；归档写入按消息 id 幂等（写入前先流式读一次归档、取这批 id 的已存在行，同 id 重复 append 被过滤——崩溃窗口/重跑不产重复归档行；「先写归档、后删热存储」的原子序不变），recall 读取按消息 id 去重（历史遗留重复行保留首次出现、分页 `total` 按去重后计，见本文 §3），历史接口已按 P4-d 去重。
 
+热存储另有 `removeByIds(ids)`（DocumentStore 原子过滤重写、只删不归档）：供 step 落盘中途失败时回滚本 step 已写入的消息（见 §12《核心运行时（AgentWorker / ReAct / 换班移交）》），保证热存储只含完整 step——与 `archiveAndRemove`「先归档后删」语义相反，两者不可混用。
+
 > `DATA_DIR` 完整目录树见 §16《配置系统与数据目录（config.json / Provider 装配 / DATA_DIR）》§3。
 
 ## 3. 回忆工具（recall，有损在场 + 无损可及）

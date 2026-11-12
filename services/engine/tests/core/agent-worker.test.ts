@@ -1597,6 +1597,89 @@ ${SECURITY_GUIDELINE}` },
       expect(plainAppended[0]!.agentId).toBeUndefined();
     });
   });
+
+  it("K16：step 落盘中途失败按已写 id 回滚，不留幽灵消息", async () => {
+    const provider = new MockLLMProvider();
+    provider.setNextToolCalls([{ toolCallId: "tc_k16", name: "dummy", arguments: { value: "x" } }]);
+    // 模拟热存储：第 2 条 append 抛错（磁盘满）；removeByIds 原子过滤删除
+    const stored: (ChatMessage & { sessionId?: string })[] = [];
+    const writtenIds: string[] = [];
+    const rolledBackIds: string[][] = [];
+    let appendCalls = 0;
+    const repo: Partial<IMessageRepository> & {
+      removeByIds?: (ids: string[]) => Promise<void>;
+    } = {
+      append: async (msg) => {
+        appendCalls += 1;
+        if (appendCalls === 2) throw new Error("disk full");
+        stored.push(msg);
+        writtenIds.push(msg.id);
+      },
+      listBySession: async () => [],
+      removeByIds: async (ids) => {
+        rolledBackIds.push([...ids]);
+        for (const id of ids) {
+          const index = stored.findIndex((m) => m.id === id);
+          if (index >= 0) stored.splice(index, 1);
+        }
+      },
+    };
+    const worker = new AgentWorker(makeConfig(provider, repo));
+    const onDone = vi.fn();
+    worker.enqueue({
+      id: "j-k16",
+      messages: [userMessage("go")],
+      sessionId: "s1",
+      onEvent: () => {},
+      onDone,
+    });
+    await vi.waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+
+    // 主错误照常上抛（回合走异常路径），不被回滚吞掉
+    expect(String(onDone.mock.calls[0][0])).toContain("disk full");
+    // 第 1 条（assistant）已写、第 2 条（tool）失败 → 按已写 id 回滚第 1 条
+    expect(writtenIds).toHaveLength(1);
+    expect(rolledBackIds).toEqual([writtenIds]);
+    // 仓库不再包含它：本 step 要么全落盘、要么全不落盘（不变量 #3 失败路径）
+    expect(stored).toHaveLength(0);
+  });
+
+  it("K16：回滚失败只记 warn，主错误仍上抛", async () => {
+    const provider = new MockLLMProvider();
+    provider.setNextToolCalls([{ toolCallId: "tc_k16b", name: "dummy", arguments: { value: "y" } }]);
+    let appendCalls = 0;
+    const repo: Partial<IMessageRepository> & {
+      removeByIds?: (ids: string[]) => Promise<void>;
+    } = {
+      append: async () => {
+        appendCalls += 1;
+        if (appendCalls === 2) throw new Error("disk full");
+      },
+      listBySession: async () => [],
+      removeByIds: async () => {
+        throw new Error("rollback boom");
+      },
+    };
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const worker = new AgentWorker(makeConfig(provider, repo));
+    const onDone = vi.fn();
+    worker.enqueue({
+      id: "j-k16b",
+      messages: [userMessage("go")],
+      sessionId: "s1",
+      onEvent: () => {},
+      onDone,
+    });
+    await vi.waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+
+    // 回滚失败不改变主错误语义
+    expect(String(onDone.mock.calls[0][0])).toContain("disk full");
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ err: expect.any(Error) }),
+      expect.stringContaining("回滚未完成"),
+    );
+    warn.mockRestore();
+  });
 });
 
 describe("AgentWorker 话题压缩集成（Phase 2）", () => {

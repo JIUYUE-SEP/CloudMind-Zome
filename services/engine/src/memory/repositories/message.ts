@@ -20,6 +20,18 @@ export class MessageRepository implements IMessageRepository {
     await this.store().appendLine(message);
   }
 
+  /**
+   * K16（C1-04）：step 落盘中途失败的回滚——按 id 从热存储原子过滤重写
+   * （DocumentStore mutateLines：读最新行 → 过滤 → tmp+rename 原子写）。
+   * 只删不归档：这些消息尚不属于任何完整 step，归档会污染历史；与
+   * archiveAndRemove 的"先归档后删"语义相反。缺失 id 静默跳过（幂等）。
+   */
+  async removeByIds(ids: string[]): Promise<void> {
+    if (ids.length === 0) return;
+    const wanted = new Set(ids);
+    await this.store().mutateLines((records) => records.filter((m) => !wanted.has(m.id)));
+  }
+
   async listBySession(sessionId: string, options?: { limit?: number; before?: string }): Promise<ChatMessageRecord[]> {
     const all = await this.store().readLines();
     let filtered = all.filter((m) => m.sessionId === sessionId);
