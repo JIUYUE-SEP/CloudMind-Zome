@@ -76,6 +76,32 @@ function agentFile(agentId: string, name: string): string {
 }
 
 /**
+ * MIND.md 按 agent 串行「读-改-写」（K13）：appendMindExperiences 是
+ * readFile → 内存合并 → tmp+rename 三段，无排队点时两代 worker 并发压缩
+ * （配置热更 / retire 不排空，见 §12《核心运行时》）会各自读到同一份旧 raw，
+ * 后写者覆盖前一批经验——append-only 的自我认知被静默丢弃。与
+ * memory/topic/state.ts 的 enqueueStateOp、DocumentStore 的 per-file
+ * writeQueues 同模式：模块级 per-agent 链，op 失败不阻断后续 op 入链。
+ */
+const mindWriteChains = new Map<string, Promise<void>>();
+
+function enqueueMindWrite<T>(agentId: string, op: () => Promise<T>): Promise<T> {
+  const key = sanitizeAgentId(agentId);
+  const prev = mindWriteChains.get(key) ?? Promise.resolve();
+  // 前一个 op 失败也要继续跑下一个（then 双分支）；链上存不 reject 的尾巴
+  const next = prev.then(op, op);
+  const stored = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  mindWriteChains.set(key, stored);
+  void stored.then(() => {
+    if (mindWriteChains.get(key) === stored) mindWriteChains.delete(key);
+  });
+  return next;
+}
+
+/**
  * 读取 SOUL.md。文件不存在或读取失败时返回默认模板（人格永不缺席）；
  * 文件存在则原样使用其内容（含用户清空的场景）。
  */
@@ -365,6 +391,21 @@ export async function appendMindExperiences(
   });
   if (eligible.length === 0) return result;
 
+  // K13（C1-01）：读-改-写整段进 per-agent 写链——两代 worker 并发压缩
+  // （配置热更 / retire 不排空）时串行执行，后写者能读到前一批已落盘的内容，
+  // 不会再用旧 raw 覆盖（链定义见上方 enqueueMindWrite）。
+  return enqueueMindWrite(agentId, () => appendEligibleExperiences(agentId, eligible, result));
+}
+
+/**
+ * 写链内的读-改-写主体：读 MIND.md → 逐条合并/追加 → tmp+rename。
+ * 写失败整批转 sidecar（防永久丢失），warn 留痕、不抛错、不影响压缩主流程。
+ */
+async function appendEligibleExperiences(
+  agentId: string,
+  eligible: NewMindExperience[],
+  result: AppendMindResult,
+): Promise<AppendMindResult> {
   const file = agentFile(agentId, MIND_FILE);
   let raw: string;
   try {
@@ -391,6 +432,9 @@ export async function appendMindExperiences(
     await fs.mkdir(path.dirname(file), { recursive: true });
     await fs.writeFile(tmpPath, raw, "utf-8");
     await renameWithRetry(tmpPath, file);
+    logger.info(
+      `[mind] agent=${agentId} 经验沉淀：新增 ${result.appended} 块 / 并入 ${result.merged} 条 / 过滤 ${result.skipped} 条`,
+    );
   } catch (err) {
     // 写入失败（如 Windows 上文件被持久占用超重试窗口）：整批经验转入 sidecar
     // 防永久丢失（review Minor-1）；不抛错，不影响压缩主流程

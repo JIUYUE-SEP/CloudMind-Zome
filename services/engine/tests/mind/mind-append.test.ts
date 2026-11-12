@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -10,6 +10,25 @@ import {
 } from "../../src/mind/mind-files.js";
 import { getAgentDir } from "../../src/config/paths.js";
 import { restoreDataDir } from "../helpers/env.js";
+
+/** 并发交错用的可控闸门：覆写 renameWithRetry 的前置钩子 */
+const mindWriteHook = vi.hoisted(() => ({
+  beforeRename: undefined as undefined | (() => Promise<void>),
+}));
+
+// 只包一层 renameWithRetry（其余导出原样透传）：并发用例需要把「第一次写」
+// 卡在「第二次读」之前，用可控延迟制造确定性交错，而不是靠真实竞态碰运气。
+vi.mock("../../src/plugins/memory/document-store.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../src/plugins/memory/document-store.js")>();
+  return {
+    ...actual,
+    renameWithRetry: async (tmpPath: string, filePath: string) => {
+      if (mindWriteHook.beforeRename) await mindWriteHook.beforeRename();
+      return actual.renameWithRetry(tmpPath, filePath);
+    },
+  };
+});
 
 const AGENT_ID = "mind-append";
 
@@ -38,6 +57,19 @@ async function readMind(): Promise<string> {
 async function seedMind(content: string): Promise<void> {
   await fs.mkdir(path.dirname(mindPath()), { recursive: true });
   await fs.writeFile(mindPath(), content, "utf-8");
+}
+
+interface Deferred<T> {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+}
+
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
 }
 
 function exp(overrides: Partial<NewMindExperience> = {}): NewMindExperience {
@@ -303,5 +335,72 @@ describe("appendMindExperiences 中文改写穿透加固（P2 review Major-2）"
     expect(after).toContain("提交前要先跑测试");
     expect(after).toContain("删除前要先备份");
     expect(after).toContain("修改代码前先写失败测试");
+  });
+});
+
+describe("appendMindExperiences 并发写链（K13：读-改-写串行化）", () => {
+  it("两批经验并发沉淀：写链串行，最终两批都在、不互相覆盖", async () => {
+    const entered = deferred<void>();
+    const gate = deferred<void>();
+    let renameCalls = 0;
+    mindWriteHook.beforeRename = async () => {
+      renameCalls += 1;
+      // 只卡第一次写：第一次读已完成、写被暂停；若没有写链，第二次读
+      // 会读到旧文件并在其后写入，第一次恢复后用旧 raw 覆盖 → 丢一批。
+      if (renameCalls === 1) {
+        entered.resolve();
+        await gate.promise;
+      }
+    };
+    try {
+      const first = appendMindExperiences(AGENT_ID, [
+        exp({ title: "并发批次甲", text: "甲批经验正文。" }),
+      ]);
+      await entered.promise;
+      const second = appendMindExperiences(AGENT_ID, [
+        exp({ title: "并发批次乙", text: "乙批经验正文。" }),
+      ]);
+      gate.resolve();
+      const [r1, r2] = await Promise.all([first, second]);
+
+      expect(r1.appended + r1.merged).toBe(1);
+      expect(r2.appended + r2.merged).toBe(1);
+      // 断言「两批都落进最终文件」——追加或合并都是合法落盘，关键是并发下无覆盖丢失；
+      // 无写链时后写者用旧 raw 覆盖，最终文件只会剩一批。
+      const after = await readMind();
+      expect(after).toContain("甲批经验正文");
+      expect(after).toContain("乙批经验正文");
+    } finally {
+      mindWriteHook.beforeRename = undefined;
+    }
+  });
+
+  it("第一批写盘失败不阻断写链：第二批照常落盘，失败批转 sidecar", async () => {
+    let renameCalls = 0;
+    mindWriteHook.beforeRename = async () => {
+      renameCalls += 1;
+      if (renameCalls === 1) throw new Error("模拟文件被持久占用超重试窗口");
+    };
+    try {
+      const first = appendMindExperiences(AGENT_ID, [
+        exp({ title: "失败批次", text: "失败批经验正文。" }),
+      ]);
+      const second = appendMindExperiences(AGENT_ID, [
+        exp({ title: "成功批次", text: "成功批经验正文。" }),
+      ]);
+      const [r1, r2] = await Promise.all([first, second]);
+
+      expect(r1).toEqual({ appended: 1, merged: 0, skipped: 0 });
+      expect(r2).toEqual({ appended: 1, merged: 0, skipped: 0 });
+      const chunks = parseMindChunks(await readMind());
+      expect(chunks.map((c) => c.heading)).toEqual(["成功批次"]);
+      const sidecar = await fs.readFile(
+        path.join(getAgentDir(AGENT_ID), "mind-failed.jsonl"),
+        "utf-8",
+      );
+      expect(sidecar).toContain("失败批次");
+    } finally {
+      mindWriteHook.beforeRename = undefined;
+    }
   });
 });

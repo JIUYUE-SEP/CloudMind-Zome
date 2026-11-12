@@ -484,7 +484,7 @@ Messages（动态）：L4/L5 伪装 user 历史与 L3 按时间归并 → MIND.m
 **四项设计决策（指挥官拍板，不再变更）**：
 
 1. **提取时机：话题压缩落档时顺手提取**。压缩本来就要调一次便宜模型，同一次调用多要一份"本话题沉淀的经验"，边际成本最低。压缩 prompt 追加一段：要求模型在话题摘要之外，额外输出 0-N 条经验（没有就输出空，不硬凑）。
-2. **写入方式：append-only，只加不改**。新经验追加为新的 `##` 块；发现旧经验过时，追加一条修正块并标注被修正块，**绝不原地改写或删除**。MIND.md 是 agent 的自我认知，被 LLM 静默改写有风险——追加式可审计、可回滚，指挥官翻开文件能看到它"学会"的全过程。
+2. **写入方式：append-only，只加不改**。新经验追加为新的 `##` 块；发现旧经验过时，追加一条修正块并标注被修正块，**绝不原地改写或删除**。MIND.md 是 agent 的自我认知，被 LLM 静默改写有风险——追加式可审计、可回滚，指挥官翻开文件能看到它"学会"的全过程。MIND.md 的读-改-写在 **per-agent 写链内串行执行**：两代 worker 并发压缩（配置热更 / retire 不排空）会按入链顺序依次读写同一文件，后一批读到前一批已落盘的内容，不会互相覆盖（append-only、按批合并）。
 3. **块结构：每块带 frontmatter**。格式：
 
 ```markdown
@@ -509,7 +509,7 @@ frontmatter 支持来源追溯（source）、时间衰减（created）、置信�
 
 - [x] 提取时机：`compressor.ts` 的 prompt 追加「经验：」区（标题 | 置信度 | 正文，0-N 条，没有留空）；同一次压缩调用返回 `CompressedTopic.experiences`，压缩模型不变
 - [x] 落档后写入：agent-worker 的 CompressionQueue 回调在 `writeCompressedTopic` 成功后 `appendMindExperiences`（source=`topic-{topicId}`、created=压缩时间）；失败仅 warn 跳过，不影响压缩主流程
-- [x] `appendMindExperiences`（`src/mind/mind-files.ts`）：append-only（只加不改）；confidence ≤ 0.5 / 空标题 / 空正文直接不落盘；**落盘前三类注入过滤**：`isInjectionSuspect`（注入祈使模式）、`isImperativeDisguise`（祈使开头，与置信度解耦）、`isHighConfidenceImperative`（高置信 + 祈使开头）命中即跳过；双重门槛（标题整体 Jaccard ≥ 0.6 且主体段共享 token）并入已有块正文追加一行补充（原文不删、frontmatter 不动），否则独立成块；tmp + rename 原子写
+- [x] `appendMindExperiences`（`src/mind/mind-files.ts`）：append-only（只加不改）；confidence ≤ 0.5 / 空标题 / 空正文直接不落盘；**落盘前三类注入过滤**：`isInjectionSuspect`（注入祈使模式）、`isImperativeDisguise`（祈使开头，与置信度解耦）、`isHighConfidenceImperative`（高置信 + 祈使开头）命中即跳过；双重门槛（标题整体 Jaccard ≥ 0.6 且主体段共享 token）并入已有块正文追加一行补充（原文不删、frontmatter 不动），否则独立成块；tmp + rename 原子写；整段「读-改-写」进 per-agent 写链串行（并发压缩按入链顺序执行），写成功记一条 info 计数日志
 - [x] 写盘失败旁路：tmp/rename 失败（如 Windows 文件占用超重试窗口）时整批经验转写 `mind-failed.jsonl`（防永久丢失），warn 留痕、不抛错、不影响压缩主流程
 - [x] 解析器升级：`parseMindChunks` 跳过块首 frontmatter 围栏段（字段挂在 MindChunk.source/created/confidence 上，raw 原样保留）；检索打分仍只看 heading + content
 - [x] 注入消息正文无 frontmatter：`mindToMessage` 改由 heading + content 重组（raw 仅审计用）
