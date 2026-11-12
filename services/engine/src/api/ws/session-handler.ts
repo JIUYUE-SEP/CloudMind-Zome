@@ -43,17 +43,10 @@ export async function registerSessionWebSocket(app: FastifyInstance, context: Ap
         return;
       }
 
-      // 握手鉴权：无凭证直接拒连（同机非浏览器进程的敞口由这里闭合）
-      if (!isTokenValid(extractWsToken(req), await getAuthToken())) {
-        socket.close(4401, "Unauthorized");
-        return;
-      }
-
-      if (!isValidId(sessionId)) {
-        socket.close(4004, "Invalid session id");
-        return;
-      }
-
+      // message 监听必须在首个 await（getAuthToken）之前同步注册（K17 / 审计 C2-03）：
+      // 客户端在 onopen 后立即发送，握手鉴权/会话加载的 await 窗口内到达的消息
+      // 若无人接收会被 ws 静默丢弃。与私聊 handler.ts 同构：缓冲、监听、dispatch
+      // 全部前移到所有 await 之前；鉴权失败时已缓冲帧随 4401 关闭一并丢弃、不回放。
       const pendingMessages: unknown[] = [];
       let session: Awaited<ReturnType<typeof context.sessionRepository.get>> = undefined;
       let ready = false;
@@ -74,6 +67,35 @@ export async function registerSessionWebSocket(app: FastifyInstance, context: Ap
           .finally(() => {
             chainDepth -= 1;
           });
+      }
+
+      socket.on("message", (raw: unknown) => {
+        if (!ready) {
+          if (pendingMessages.length >= MAX_PENDING_MESSAGES) {
+            safeSend(socket, { type: "error", error: "Too many pending messages" });
+            socket.close();
+            return;
+          }
+          pendingMessages.push(raw);
+          return;
+        }
+        if (chainDepth >= MAX_PENDING_MESSAGES) {
+          safeSend(socket, { type: "error", error: "Too many pending messages" });
+          socket.close();
+          return;
+        }
+        dispatch(raw);
+      });
+
+      // 握手鉴权：无凭证直接拒连（同机非浏览器进程的敞口由这里闭合）
+      if (!isTokenValid(extractWsToken(req), await getAuthToken())) {
+        socket.close(4401, "Unauthorized");
+        return;
+      }
+
+      if (!isValidId(sessionId)) {
+        socket.close(4004, "Invalid session id");
+        return;
       }
 
       // 危险工具审批：pending 表 + 本会话免询问名单（按连接维持，维度 agent+工具）
@@ -134,24 +156,6 @@ export async function registerSessionWebSocket(app: FastifyInstance, context: Ap
           pending.resolve(false);
           pendingApprovals.delete(id);
         }
-      });
-
-      socket.on("message", (raw: unknown) => {
-        if (!ready) {
-          if (pendingMessages.length >= MAX_PENDING_MESSAGES) {
-            safeSend(socket, { type: "error", error: "Too many pending messages" });
-            socket.close();
-            return;
-          }
-          pendingMessages.push(raw);
-          return;
-        }
-        if (chainDepth >= MAX_PENDING_MESSAGES) {
-          safeSend(socket, { type: "error", error: "Too many pending messages" });
-          socket.close();
-          return;
-        }
-        dispatch(raw);
       });
 
       session = await context.sessionRepository.get(sessionId);
@@ -242,7 +246,10 @@ export async function registerSessionWebSocket(app: FastifyInstance, context: Ap
 
           // M30：先解析成员 Agent——持久化只写仍存在的成员；给已删 agent 的仓库
           // append 会 mkdir 重建幽灵数据目录（持久化原先于 validAgents 过滤）
-          const agents = await Promise.all(session.agentIds.map((id) => context.agentRepository.get(id)));
+          // K19：历史会话可能存有重复成员 id——落盘按唯一集合处理，
+          // 避免同一条用户消息向同一仓库 append 两次
+          const memberIds = [...new Set(session.agentIds)];
+          const agents = await Promise.all(memberIds.map((id) => context.agentRepository.get(id)));
           const validAgents = agents.filter((a): a is NonNullable<typeof a> => !!a);
 
           // Save user message to all live agents in session (so each agent sees it in their context)
@@ -258,10 +265,12 @@ export async function registerSessionWebSocket(app: FastifyInstance, context: Ap
 
           // Determine routing
           const routing = routeMessage(input.text, session, validAgents);
+          // K19：入队目标同样按唯一集合处理（历史脏数据/路由异常都不重复入队）
+          const targetAgentIds = [...new Set(routing.targetAgentIds)];
 
           // 空目标（如 @了不存在的成员、会话内 Agent 均已删除）时明确告知，
           // 而不是让消息静默消失
-          if (routing.targetAgentIds.length === 0) {
+          if (targetAgentIds.length === 0) {
             safeSend(socket, {
               type: "error",
               error: "没有可回复的 Agent：@提及未匹配到会话成员，或会话成员已失效",
@@ -270,7 +279,7 @@ export async function registerSessionWebSocket(app: FastifyInstance, context: Ap
           }
 
           // Notify each target agent
-          for (const agentId of routing.targetAgentIds) {
+          for (const agentId of targetAgentIds) {
             const worker = await context.getAgentWorker(agentId);
             if (!worker) continue;
 

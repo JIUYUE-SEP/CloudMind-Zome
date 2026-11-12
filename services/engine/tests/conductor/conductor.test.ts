@@ -58,4 +58,12 @@ describe("routeMessage", () => {
     // 多个不同 agent 的 mention 保持各自一次、顺序不变
     expect(routeMessage("@a1 @Bob @a1 help", session, agents).targetAgentIds).toEqual(["a1", "a2"]);
   });
+
+  it("K19：广播分支对历史脏成员去重——重复 id 只投递一次且保序", () => {
+    // 历史会话可能存有重复成员（旧版本未经归一的写入）：广播必须按唯一集合
+    const dirtySession: Session = { ...session, agentIds: ["a2", "a1", "a2", "a1"] };
+    expect(routeMessage("hello", dirtySession, agents).targetAgentIds).toEqual(["a2", "a1"]);
+    expect(routeMessage("@all 开会", dirtySession, agents).targetAgentIds).toEqual(["a2", "a1"]);
+    expect(routeMessage("@所有人 开会", dirtySession, agents).targetAgentIds).toEqual(["a2", "a1"]);
+  });
 });

@@ -475,4 +475,26 @@ describe("Sessions API", () => {
     expect(res.body.map((m: { id: string }) => m.id)).toEqual(["u1"]);
     await app.close();
   });
+
+  it("K19：create/update 成员 id 归一去重——重复成员只存一次且保序", async () => {
+    const app = await makeApp();
+
+    const created = await authedRequest(app.server)
+      .post("/sessions")
+      .send({ name: "Team", agentIds: ["a2", "a1", "a2", "a1"] });
+    expect(created.status).toBe(200);
+    expect(created.body.agentIds).toEqual(["a2", "a1"]);
+    const stored = await context.sessionRepository.get(created.body.id);
+    expect(stored?.agentIds).toEqual(["a2", "a1"]);
+
+    const updated = await authedRequest(app.server)
+      .put(`/sessions/${created.body.id}`)
+      .send({ agentIds: ["a1", "a2", "a1"] });
+    expect(updated.status).toBe(200);
+    expect(updated.body.agentIds).toEqual(["a1", "a2"]);
+    const reloaded = await context.sessionRepository.get(created.body.id);
+    expect(reloaded?.agentIds).toEqual(["a1", "a2"]);
+
+    await app.close();
+  });
 });

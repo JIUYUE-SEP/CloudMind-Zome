@@ -25,9 +25,11 @@ export async function registerSessionRoutes(app: FastifyInstance, context: ApiCo
     if (body.type !== undefined && body.type !== "group" && body.type !== "intermind") {
       return reply.status(400).send({ error: "Invalid session type（只允许 group / intermind）" });
     }
+    // K19：成员 id 归一（保序去重）——重复成员会让同一条消息向同一仓库重复落盘、
+    // 向同一 Agent 重复入队，落盘前先收成唯一集合
     return context.sessionRepository.create({
       name: body.name,
-      agentIds: body.agentIds,
+      agentIds: [...new Set(body.agentIds)],
       type: body.type || "group",
     });
   });
@@ -56,7 +58,8 @@ export async function registerSessionRoutes(app: FastifyInstance, context: ApiCo
       return reply.status(400).send({ error: "Invalid agent id in agentIds" });
     }
     if (body.name) session.name = body.name;
-    if (body.agentIds) session.agentIds = body.agentIds;
+    // K19：存量会话同样归一到唯一集合（历史脏数据由读取方再去重一次）
+    if (body.agentIds) session.agentIds = [...new Set(body.agentIds)];
     await context.sessionRepository.update(session);
     return session;
   });

@@ -28,6 +28,8 @@ code: ["services/engine/src/api/ws/handler.ts", "services/engine/src/api/ws/vali
 - `tool.approval` — 审批回执（`approvalId` / `approved` / `remember`；remember 对 `NO_REMEMBER_TOOLS` 五工具无效，见 §14《工具系统（内置工具 / 审批 / 执行上限 / MCP / 傀儡型号）》§3）
 - 未知 type 帧静默忽略
 
+`message` 监听在任何 `await`（握手鉴权 / 会话加载）之前同步注册：客户端 `onopen` 后立即发送的帧在初始化窗口内进入缓冲区，ready 后按到达顺序串行处理，不丢不重；握手鉴权失败时缓冲帧随 4401 关闭一并丢弃、不回放（私聊与群聊同口径）。
+
 ### 1.3 服务端 → 客户端
 
 - `text.delta` / `thinking.delta` — 流式正文 / 推理
@@ -60,6 +62,8 @@ Origin 校验（`api/ws/validation.ts`，防 CSWSH；无 Origin 的非浏览器�
 ```
 
 > @ 仅对会话成员生效；同一 agent 重复 @ 只投一次；@ 未匹配任何成员时**不广播**，回 `{type:"error", error:"没有可回复的 Agent…"}`。
+>
+> 会话成员 id 一律按唯一集合处理（保序去重）：create/update 写入归一到唯一集合；历史脏数据中的重复成员在落盘、入队、广播三侧同样只算一次。
 >
 > 旧架构的"语义意图路由 / 随机兜底"未迁入新架构，不存在。
 
