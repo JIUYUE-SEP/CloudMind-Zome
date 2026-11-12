@@ -854,6 +854,10 @@ export class AgentWorker {
       // 水位提醒等 system 消息只留痕（热存储/话题），不进向量记忆——
       // 否则检索会把它自然化成"用户之前提到过：[系统提醒]…"的噪声
       if (msg.role === "system") continue;
+      // K14（D2，OP-0004）：中断产生的半截 assistant 消息（incomplete:true）保留
+      // 在热存储/下一轮上下文/话题/压缩摘要，但不进 L4 语义索引——半句话不能
+      // 当作完整结论被后续召回反复引用（用户 2026-11-12 拍板 D2）。
+      if (msg.incomplete === true) continue;
       const text = msg.content
         .filter((c) => c.type === "text")
         .map((c) => c.text)

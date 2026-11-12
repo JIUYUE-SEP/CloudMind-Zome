@@ -29,6 +29,7 @@ code: ["services/engine/src/core/agent-worker.ts", "services/engine/src/core/rea
 - Subagent 派发 — `runAgentCollect`，独立 `subagent_<uuid>` sessionId 收集完整输出
 - 系统通知 — Subagent 终态经 `enqueueSystemNotice` 注入的 `[系统通知]` 感知回合（通用注入通道；产出写历史；开关 `subagentNotify` 缺省开；notified 幂等）——Intermind inbox 地基
 - 瞬态回合 — 蓝图等非人形工作流置 `ephemeral` 标记（`core/agent-worker.ts` Job.ephemeral）：本轮不落 agent 热存储、不进话题 tracker/压缩/向量索引、不触发话题裁判（`core/agent-worker.ts` onStepAppended 与 turn 收尾分支、`blueprint/engine.ts`），会话历史与人格记忆零污染；LLM 调用记录（`llm_calls.jsonl`）由 provider 包装层负责，不受该标记影响
+- 中断半截消息（`incomplete:true`）— 中断/流错误时已上屏内容以半截 assistant 消息落盘：照常进话题/压缩/归档，但**不进 L4 语义索引**（`indexTurnMessages` 跳过 `incomplete`）；形态定义见 §5 §2.1（D2，OP-0004）
 
 ## 2. ReAct 循环
 

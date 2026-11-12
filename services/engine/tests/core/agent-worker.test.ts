@@ -2240,9 +2240,9 @@ describe("AgentWorker 话题压缩集成（Phase 2）", () => {
     expect(incompleteId).toBeDefined();
     expect(state?.open?.messageIds).toContain(incompleteId);
 
-    // 向量索引同步覆盖（user 与半截消息）
+    // 向量索引：user 消息照常索引，半截消息不索引（K14 / OP-0004 D2）
     expect(indexed).toContain("u-crash");
-    expect(indexed).toContain(incompleteId);
+    expect(indexed).not.toContain(incompleteId);
 
     // 启动对账跳过开放话题（#10 方案 2）：半截消息留在热存储与 open 状态，由运行时收
     const count = await reconcileOrphanedTopic("agent-1", repo, {

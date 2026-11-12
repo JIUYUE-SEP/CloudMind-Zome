@@ -22,7 +22,7 @@ code: ["services/engine/src/plugins/watchdog/index.ts"]
 
 `services/engine/src/core/worker-registry.ts:18-21`：
 
-> retire 对在途 turn 无超时、无 abort——waitForIdle 只等自然排空，若 provider 流永久挂起（HTTP 层无超时/流不结束），新 worker 永不创建，该 agent 全通道静默等待直到重启。不强杀的理由：热存储/话题不变量靠「只含完整 step」维持，半截 turn 的取消需要全链路 abort 语义（落盘、话题 tracker、终帧都要定义），代价大于收益；现状由运维重启兜底。若未来引入 turn 级 watchdog，需先定义 abort 的落盘与终帧语义再动这里。
+> retire 对在途 turn 无超时、无 abort——waitForIdle 只等自然排空，若 provider 流永久挂起（HTTP 层无超时/流不结束），新 worker 永不创建，该 agent 全通道静默等待直到重启。不强杀的理由：热存储/话题不变量靠「只含完整 step 与中断半截消息（incomplete，见 §2.1）」维持，半截 turn 的取消还需要全链路 abort 语义（落盘、话题 tracker、终帧），代价大于收益；现状由运维重启兜底。若未来引入 turn 级 watchdog，需先定义 abort 的落盘与终帧语义再动这里。
 
 本次核对确认该风险**仍然成立**，且实际暴露面比登记时更宽——见 1.3。
 
@@ -99,23 +99,17 @@ for (; step < maxSteps && !watermarkStop; step++) {
 
 代码注释说得很准：**代价不在检测，在于中断一个半截 turn**。以下四条必须在动手前定死，否则做出来就是数据污染源。
 
-### 2.1 落盘：半截 step 直接丢弃，不变量不动
+### 2.1 落盘：半截内容以「未完成消息」保留，不打断话题链
 
-现有不变量：热存储只含**完整 step**（`core/react/turn.ts` 主循环每步末尾调 `input.onStepAppended` 落盘）。
+现有不变量（2026-11-12 修订，OP-0004 / D2）：热存储只含**完整 step** 与中断产生的**半截 assistant 消息**（`incomplete:true`）。
 
-**决策：abort 时正在进行的 step 不落盘，已落盘的完整 step 原样保留。**
+**决策（D2）：中断时正在进行的 step，其已上屏内容以 `incomplete:true` 的半截 assistant 消息落盘；已落盘的完整 step 原样保留。**
 
-- 不引入「半截消息」这种新形态，`_compressed` / 归档 / reconcile 三条链路零改动；
-- 代价：用户在界面上看到过流式输出的部分文字，历史里没有。这是**可接受的不对称**——流式气泡是瞬时视图，历史是既成事实。
-- 前端契约：`turn.end` 帧需带中断标记，前端据此把气泡标为「已中断」而非「已完成」（见 2.3）。
+- 半截消息只允许由中断/流错误路径产生，**不得携带 toolCalls**（结果从未执行，带上即孤儿）；它与普通 assistant 消息一样进话题快照、压缩摘要与归档；
+- 但它**不进 L4 语义索引**（`indexTurnMessages` 跳过 `incomplete`）——半句话不被当作完整结论在后续召回里反复引用；
+- 代价：历史与下一轮上下文里会出现「用户看过的未说完内容」，模型会知道自己说到哪；这是按「讲过了就该记得」的口径接受的形态；
+- 前端契约不变：`turn.end` 帧仍带中断标记，前端据此把气泡标为「已中断」。
 
-### 2.2 话题 tracker：只跳过语义裁判，**不**切断入话题
-
-> 实施修正（2026-11-01）：本条初稿写「abort 回合不参与话题生命周期（话题边界判定 / 话题关闭 / 压缩入队 / usedSkills 收集）」，**范围划错了**。复核发现 `agent-worker.ts` 的 catch 块已有一处 Minor-3 修复：异常 turn 已按 step 落盘的消息**必须**并入话题体系，否则会脱离话题——永不归档/压缩/索引，永久滞留热存储且每轮进上下文。中断路径同样落过完整 step，切断入话题等于把这个已修的坑重新挖开。
-
-**最终实施**：中断回合保留 `onTurnAppended` / 话题关闭 / 压缩入队 / `usedSkills` 收集（与故障路径一致），**只跳过 `maybeRunTopicJudge`**。
-
-理由：语义裁判（每攒 6 轮异步判一次话题边界）以「一次完整交互」为前提，把半截回合送进去只会得到误判，且白烧一次 LLM 调用。其余动作的对象都是**已落盘的完整消息**，与回合是否被中断无关。
 
 ### 2.3 终帧：`turn.end` 扩展中断原因
 
@@ -469,7 +463,7 @@ job.signal  ✅ AgentWorker.processQueue 调 runTurn 时经 turnInput.signal 传
 1. **挂死自愈**：mock provider 返回响应头后永不出 chunk → 断言在空闲阈值（`ProviderConfig.requestTimeout` 或 `CLOUDMIND_STREAM_IDLE_TIMEOUT_MS`，缺省 180s）后请求被 abort、抛 `StreamIdleTimeoutError`（不可重试）、worker 回 idle、队列中的后续 job 被处理。**注意**：流空闲超时不会产出 `aborted.reason`（见 §2.3 实现注），终帧不带 `aborted`；`aborted.reason="watchdog" / "stalled"` 只由看护心跳/语义审查产出；
 2. **retire 不再永久挂（前提：看护开启）**：provider 挂死 + 触发 `retire()` → 断言看护在阈值后中断在途 turn、`waitForIdle` 排空、`getOrCreate` 返回新 worker（直接针对 `worker-registry.ts:18-21` 那条风险）。**边界**：`watchdog.enabled=false` 时 `retire()` 本身仍无超时/abort，会永久等待——registry 的登记风险未从根上消除；
 3. **不误杀长回答**：正常流式生成持续 5 分钟、每 10s 一个 chunk → 断言**不**被中断（验证是空闲超时而非总时长）；
-4. **不变量保持**：中断后热存储中不存在半截 step；`topic-state.json` 的开放话题与前一刻一致；
+4. **不变量保持**：中断后半截内容以 `incomplete:true` 存在且不进 L4 语义索引，完整 step 与 `topic-state.json` 开放话题不受影响；
 5. **终帧契约**：前端收到 `aborted` 后气泡标「已中断」且已显示文本不丢；
 6. **总开关**：`watchdog.enabled=false` 时行为与现状**逐字节等价**（可回归验证）。
 
