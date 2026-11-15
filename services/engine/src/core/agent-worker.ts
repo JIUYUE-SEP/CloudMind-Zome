@@ -23,10 +23,17 @@ import { TopicTracker, type PendingTopicJudge } from "../memory/topic/tracker.js
 import { CompressionQueue, type CompressionQueueOptions } from "../memory/topic/queue.js";
 import { runCompressionTask } from "../memory/topic/compression-task.js";
 import { judgeTopicBoundary } from "../memory/topic/judge.js";
-import { addPendingSegment, removePendingSegment, saveTopicState } from "../memory/topic/state.js";
+import {
+  addPendingSegment,
+  removePendingSegment,
+  saveTopicState,
+  topicSourceKey,
+  type OpenTopicSnapshot,
+} from "../memory/topic/state.js";
 import { latestSummaries, archivedIdsByKeep } from "../memory/topic/store.js";
 import {
   normalizeTopicCompressionConfig,
+  resolveTopicIdleCloseMinutes,
   type TopicCompressionConfig,
   type TopicSegment,
 } from "../memory/topic/types.js";
@@ -429,15 +436,22 @@ export class AgentWorker {
   private boundaryModel: string;
   private semanticConfig: SemanticSearchConfig;
   private semanticRetriever?: SemanticRetriever;
-  /** 当前开放话题内 Skill 工具成功调用过的技能名（阶段 5 二期，话题关闭时写入摘要） */
-  private currentTopicSkills = new Set<string>();
+  /** 各场景开放话题内 Skill 工具成功调用过的技能名（OP-0006：按桶收集，关闭时写入摘要） */
+  private currentTopicSkills = new Map<string, Set<string>>();
+  /** 当前处理 job 的场景 key（skill 包装器据此把技能记到对应桶；processQueue 内设置） */
+  private activeTopicSourceId: string | null = null;
 
-  /** 取出并清空当前话题的技能清单（话题关闭送压缩时调用） */
-  private drainTopicSkills(): string[] | undefined {
-    if (this.currentTopicSkills.size === 0) return undefined;
-    const skills = [...this.currentTopicSkills].sort();
-    this.currentTopicSkills.clear();
-    return skills;
+  /** 取出并清空某场景的技能清单（该桶话题关闭送压缩时调用） */
+  private drainTopicSkills(sourceId: string): string[] | undefined {
+    const key = topicSourceKey(sourceId);
+    const skills = this.currentTopicSkills.get(key);
+    if (!skills || skills.size === 0) {
+      this.currentTopicSkills.delete(key);
+      return undefined;
+    }
+    const sorted = [...skills].sort();
+    this.currentTopicSkills.delete(key);
+    return sorted;
   }
 
   /** 本 worker 归属的 agent（看门狗快照等只读观测面用，不暴露 config 本体） */
@@ -772,19 +786,24 @@ export class AgentWorker {
   private async persistTopicState(extraMessages: ChatMessage[] = [], sourceId?: string): Promise<void> {
     if (!this.topicConfig.enabled) return;
     try {
-      const open = this.topicTracker.openTopic;
-      let merged = open;
+      // OP-0006：多桶快照；extraMessages 只并入其所属场景桶（step 边界崩溃兜底）
+      const openBySource: Record<string, OpenTopicSnapshot> = {};
+      for (const snapshot of this.topicTracker.openTopics) {
+        openBySource[topicSourceKey(snapshot.sourceId)] = snapshot;
+      }
       if (extraMessages.length > 0) {
+        const key = topicSourceKey(sourceId);
+        const existing = openBySource[key];
         const extraIds = extraMessages.map((m) => m.id);
-        merged = open
-          ? { ...open, messageIds: [...open.messageIds, ...extraIds] }
+        openBySource[key] = existing
+          ? { ...existing, messageIds: [...existing.messageIds, ...extraIds] }
           : {
               messageIds: extraIds,
               startedAt: extraMessages[0]!.createdAt,
-              sourceId: sourceId ?? this.config.agentId,
+              sourceId: key,
             };
       }
-      await saveTopicState(this.config.agentId, merged);
+      await saveTopicState(this.config.agentId, openBySource);
     } catch (err) {
       logger.warn({ err: err }, `[topic] tracker 状态落盘失败（已跳过）：${this.config.agentId}`);
     }
@@ -825,6 +844,25 @@ export class AgentWorker {
     if (judge) void this.runTopicJudge(judge);
   }
 
+  /**
+   * 空闲桶收尾（OP-0006）：每轮结束后关闭超过阈值（缺省 24h）无活动的场景桶，
+   * 走正常压缩/归档；短段走 archiveOnly。失败只 warn，不影响主流程。
+   */
+  private async sweepIdleTopics(): Promise<void> {
+    if (!this.topicConfig.enabled) return;
+    try {
+      const segments = this.topicTracker.sweepIdle(Date.now(), resolveTopicIdleCloseMinutes());
+      if (segments.length === 0) return;
+      for (const segment of segments) {
+        segment.usedSkills = this.drainTopicSkills(segment.sourceId);
+        await this.enqueueCompression(segment);
+      }
+      await this.persistTopicState();
+    } catch (err) {
+      logger.warn({ err: err }, `[topic] 空闲话题收尾失败（已跳过）：${this.config.agentId}`);
+    }
+  }
+
   private async runTopicJudge(judge: PendingTopicJudge): Promise<void> {
     try {
       const verdict = await judgeTopicBoundary(this.config.provider, this.boundaryModel, {
@@ -833,7 +871,7 @@ export class AgentWorker {
       });
       const closed = this.topicTracker.resolvePendingJudge(judge.id, verdict);
       if (closed) {
-        closed.usedSkills = this.drainTopicSkills();
+        closed.usedSkills = this.drainTopicSkills(closed.sourceId);
         await this.enqueueCompression(closed);
       }
     } catch (err) {
@@ -925,6 +963,7 @@ export class AgentWorker {
     // 收尾段（runTurn 返回之后）抛错时回复其实已完成，不能再补第二帧。
     let turnEndEmitted = false;
     const sessionId = job.sessionId || this.config.agentId;
+    this.activeTopicSourceId = topicSourceKey(sessionId);
     try {
       // 排队期间已被外部取消（如 subagent 前台超时）的 job 直接跳过。
       // 判 turnSignal 与下方 catch 同口径，两条取消来源都覆盖
@@ -947,7 +986,14 @@ export class AgentWorker {
               const result = await t.execute(ctx, args);
               const skillName = (args as { name?: unknown } | null)?.name;
               if (result.success && typeof skillName === "string") {
-                this.currentTopicSkills.add(skillName);
+                // OP-0006：技能按当前 turn 的场景桶收集（关闭该桶时写入摘要）
+                const key = this.activeTopicSourceId ?? "default";
+                let set = this.currentTopicSkills.get(key);
+                if (!set) {
+                  set = new Set<string>();
+                  this.currentTopicSkills.set(key, set);
+                }
+                set.add(skillName);
               }
               return result;
             },
@@ -1007,7 +1053,7 @@ export class AgentWorker {
       if (lastUser && !job.ephemeral) {
         const closed = this.topicTracker.onUserMessage(lastUser, sessionId);
         if (closed) {
-          closed.usedSkills = this.drainTopicSkills();
+          closed.usedSkills = this.drainTopicSkills(closed.sourceId);
           await this.enqueueCompression(closed);
         }
         // 话题状态落盘（P1-2，turn 起点）：此刻崩溃，重启对账能识别这个开放话题
@@ -1377,11 +1423,13 @@ export class AgentWorker {
           // turn 消息并入当前话题；达到数量阈值则关闭并送压缩
           const closedByCount = this.topicTracker.onTurnAppended(result.appended, sessionId);
           if (closedByCount) {
-            closedByCount.usedSkills = this.drainTopicSkills();
+            closedByCount.usedSkills = this.drainTopicSkills(closedByCount.sourceId);
             await this.enqueueCompression(closedByCount);
           }
           // 话题状态落盘（P1-2，turn 终点）
           await this.persistTopicState();
+          // 空闲桶收尾（OP-0006）：超过 24h 无活动的场景关闭并压缩/归档
+          await this.sweepIdleTopics();
           // 回合结束：攒够 6 轮则异步挂起一次 LLM 裁判（不阻塞主流程）
           this.maybeRunTopicJudge();
 
@@ -1414,10 +1462,11 @@ export class AgentWorker {
       if (!turnAppended && stepPersisted.length > 0) {
         const closedOnError = this.topicTracker.onTurnAppended(stepPersisted, sessionId);
         if (closedOnError) {
-          closedOnError.usedSkills = this.drainTopicSkills();
+          closedOnError.usedSkills = this.drainTopicSkills(closedOnError.sourceId);
           await this.enqueueCompression(closedOnError);
         }
         await this.persistTopicState();
+        await this.sweepIdleTopics();
         if (abortReason === undefined) this.maybeRunTopicJudge();
         this.indexTurnMessages([...(lastUser ? [lastUser] : []), ...stepPersisted]);
       }
@@ -1447,6 +1496,8 @@ export class AgentWorker {
       }
     } finally {
       this.runningJob = null;
+      // OP-0006：清空当前场景标记（下次 job 进入时重设）
+      this.activeTopicSourceId = null;
       // P3 看护：清空心跳与取消句柄。顺序上先清心跳再清句柄——看门狗以
       // 「有心跳 = 有在途 turn」为准，反向清理会留下一个可被 abort 的
       // 空壳窗口（abort 成功返回 true，实际没有任何 turn 在跑）

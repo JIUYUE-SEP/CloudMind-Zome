@@ -71,9 +71,11 @@ export async function reconcileOrphanedTopic(
   void _repo;
   void _deps;
   const state = await loadTopicState(agentId);
-  if (!state?.open || state.open.messageIds.length === 0) return 0;
+  const buckets = Object.entries(state?.openBySource ?? {});
+  const total = buckets.reduce((sum, [, snapshot]) => sum + snapshot.messageIds.length, 0);
+  if (total === 0) return 0;
   logger.info(
-    `[reconcile] agent=${agentId} 开放话题保留 ${state.open.messageIds.length} 条，留待运行时自然收`,
+    `[reconcile] agent=${agentId} 开放话题保留 ${buckets.length} 个场景/${total} 条，留待运行时自然收`,
   );
   return 0;
 }
@@ -129,9 +131,14 @@ export async function reconcilePendingSegments(
     await removePendingSegment(agentId, seg.topicId);
   }
 
-  // 全部消费完：open 也为空时删状态文件
+  // 全部消费完：所有开放桶为空时删状态文件
   const rest = await loadTopicState(agentId);
-  if (rest && (rest.pending ?? []).length === 0 && rest.open === null) {
+  const restBuckets = Object.values(rest?.openBySource ?? {});
+  if (
+    rest &&
+    (rest.pending ?? []).length === 0 &&
+    restBuckets.every((snapshot) => snapshot.messageIds.length === 0)
+  ) {
     await clearTopicState(agentId);
   }
   return processed;

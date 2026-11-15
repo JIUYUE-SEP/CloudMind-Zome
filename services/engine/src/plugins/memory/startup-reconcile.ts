@@ -31,7 +31,9 @@ export function registerStartupReconcile(ctx: Context): void {
           // P1-2：重启孤儿（退出时仍在未关闭话题里的消息）。先查 topic-state.json
           // （廉价文件读），有孤儿才构造 LLM provider 补压缩/归档
           const orphanState = await loadTopicState(agent.id);
-          const hasOpen = orphanState?.open && orphanState.open.messageIds.length > 0;
+          const hasOpen = Object.values(orphanState?.openBySource ?? {}).some(
+            (snapshot) => snapshot.messageIds.length > 0,
+          );
           const hasPending = (orphanState?.pending ?? []).length > 0;
           if (hasOpen || hasPending) {
             const providerConfig = await ctx.llm.findProviderConfig(agent.providerId);

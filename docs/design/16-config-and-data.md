@@ -138,7 +138,7 @@ DATA_DIR/  （独立 dev（pnpm dev 直跑 engine）默认 ~/.cloudmind-zome；
     ├── messages.jsonl     # 会话消息（热存储）
     ├── messages_archived.jsonl  # 已归档消息（话题压缩后移入，可恢复）
     ├── _compressed/       # 话题压缩档（markdown + frontmatter）
-    ├── topic-state.json   # 话题跟踪器开放话题状态（P1-2；重启对账保留开放话题，由运行时自然收）
+    ├── topic-state.json   # 话题状态：openBySource 按场景保存开放话题（OP-0006；open 为兼容旧字段恒 null）；重启对账保留，运行时自然收
     ├── memories.jsonl     # 长期记忆
     ├── mind-failed.jsonl  # MIND.md 写失败时的经验旁路（排障用）
     ├── actions.jsonl      # 动作记录

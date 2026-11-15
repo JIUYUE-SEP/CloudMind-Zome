@@ -24,6 +24,12 @@ import { logger } from "../../logger.js";
  * id 回读，避免双写不一致。I/O 成本相对每 turn 一次 LLM 调用可忽略。文件经
  * DocumentStore 读写，自动携带 P1-1 的 schemaVersion 版本字段；pending 为
  * 可选追加字段，旧版状态文件（无 pending）读取语义不变。
+ *
+ * 话题场景分桶（OP-0006）：open 由单桶扩展为 openBySource（key = topicSourceKey
+ * 归一后的 sourceId，如私聊/群聊会话 id、定时任务 id）。旧文件只有 open 时，
+ * loadTopicState 内存归一为「单桶 → openBySource」，不回写；新写路径恒写
+ * open: null + openBySource。与 pending 相同，属于同版本内的可选字段扩展，
+ * 不升 schemaVersion（全局版本号会波及 config/agent/JSONL 的迁移链）。
  */
 
 /** 当前开放话题的快照：重启后对账重建 segment 所需的最小信息 */
@@ -49,10 +55,42 @@ export interface PendingSegmentSnapshot {
 }
 
 export interface TopicStateFile {
-  /** 当前开放话题；null 表示无未关闭话题 */
+  /**
+   * 旧版单桶开放话题；兼容读字段。新写路径恒为 null，读取时由 loadTopicState
+   * 归一进 openBySource（无 openBySource 的旧文件不受影响）。
+   */
   open: OpenTopicSnapshot | null;
+  /** 多桶开放话题（OP-0006）：key = topicSourceKey(sourceId)；无此字段视为空 */
+  openBySource?: Record<string, OpenTopicSnapshot>;
   /** 已入队未完成的压缩段（M-b）；无此字段的旧文件视为空 */
   pending?: PendingSegmentSnapshot[];
+}
+
+/** 场景 key 归一：sourceId trim 后为空 → "default"（兜底桶） */
+export function topicSourceKey(sourceId: string | undefined): string {
+  const trimmed = (sourceId ?? "").trim();
+  return trimmed === "" ? "default" : trimmed;
+}
+
+/**
+ * 读入归一（OP-0006）：旧文件只有 open 时转成单桶 openBySource；
+ * 已有 openBySource 时把 key/sourceId 归一（trim、空 → default），open 置 null。
+ * 只作用于返回值，不回写；下一次 save 自然升级为新形态。
+ */
+function normalizeTopicState(state: TopicStateFile): TopicStateFile {
+  const normalized: Record<string, OpenTopicSnapshot> = {};
+  for (const [key, snapshot] of Object.entries(state.openBySource ?? {})) {
+    const sourceKey = topicSourceKey(key);
+    normalized[sourceKey] = { ...snapshot, sourceId: sourceKey };
+  }
+  if (state.open) {
+    const sourceKey = topicSourceKey(state.open.sourceId);
+    // 旧单桶与 openBySource 同时存在时 openBySource 优先（不该发生，防脏数据）
+    if (!normalized[sourceKey]) {
+      normalized[sourceKey] = { ...state.open, sourceId: sourceKey };
+    }
+  }
+  return { ...state, open: null, openBySource: normalized };
 }
 
 function stateStore(agentId: string): DocumentStore<TopicStateFile> {
@@ -98,7 +136,10 @@ async function updateTopicState(
 export async function loadTopicState(agentId: string): Promise<TopicStateFile | undefined> {
   const store = stateStore(agentId);
   try {
-    return await store.readJson();
+    const state = await store.readJson();
+    // DocumentStore 对不存在的文件返回 undefined（非抛错）：无状态可对账
+    if (!state) return undefined;
+    return normalizeTopicState(state);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     // F2：高版本文件不是损坏——版本错误原样上抛（照 config/repository.ts 范式：
@@ -131,9 +172,20 @@ export async function loadTopicState(agentId: string): Promise<TopicStateFile | 
   }
 }
 
-/** 更新开放话题快照（保留 pending；调用方 await——agent-worker persistTopicState） */
-export async function saveTopicState(agentId: string, open: OpenTopicSnapshot | null): Promise<void> {
-  await updateTopicState(agentId, (current) => ({ ...current, open }));
+/**
+ * 更新开放话题快照（多桶；保留 pending；调用方 await——agent-worker persistTopicState）。
+ * openBySource 传空对象表示无未关闭话题；旧 open 字段恒写 null。
+ */
+export async function saveTopicState(
+  agentId: string,
+  openBySource: Record<string, OpenTopicSnapshot>,
+): Promise<void> {
+  const normalized: Record<string, OpenTopicSnapshot> = {};
+  for (const [key, snapshot] of Object.entries(openBySource)) {
+    const sourceKey = topicSourceKey(key);
+    normalized[sourceKey] = { ...snapshot, sourceId: sourceKey };
+  }
+  await updateTopicState(agentId, (current) => ({ ...current, open: null, openBySource: normalized }));
 }
 
 /** 压缩段入队即记（M-b）：先落 pending 再入队，崩溃窗口由启动对账补漏 */

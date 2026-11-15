@@ -184,7 +184,7 @@ Windows 上 `taskkill /F` 强杀不触发本 handler——那条路径的重启�
 | sidecar 可选 | 不可用时向量记忆静默降级 | 无语义检索但对话正常 |
 | HNSW 索引 | 全量驻留内存 + 增量持久化（P0-5 增量插入/启动 compaction；M14 归档 tombstone 删除；M47 运行期 compaction；P1-5 驻留估算监控） | 无驻留上限，根治触发条件见 §13《记忆存储与向量索引》§5 |
 | run_command 无沙箱 | 依赖人工审批兜底（不可免问，每次必批） | 审批误放行即任意执行 |
-| 话题跟踪 | 话题台账仍 per-agent 单桶（压缩写入侧未分桶），但 L5 注入与 usedSkills 恢复已按 source_id 场景过滤（K2 止血，OP-0004）；分桶根治见 NEXT_STEPS R9 | 话题边界按 agent 而非会话判定 |
+| 话题跟踪 | 已按场景（sourceId）分桶：私聊 / 群聊 / 每个定时任务 / subagent 各一份开放话题，独立切段/裁判/压缩，摘要 `source_id` 准确；空闲 24h 自动收尾（OP-0006）；L5 注入只取当前场景 | 跨场景连续依赖 L4 语义检索与 recall 工具（见 `NEXT_STEPS.md` R9 / OP-0007） |
 | Provider 热更/删除 | 只退役主算力链与 fallback 链 worker；`embedderProviderId` / `imageProviderId` 引用不退役（配置变更下次 worker 重建生效；删除后嵌入 provider 查无时回退 `MockEmbedderProvider`——该 worker 不建 `MemoryIndexer`，语义检索整体静默关闭、不污染索引；生图报未配置） | 嵌入/生图 provider 改配不即时生效 |
 
 > 本表是跨机制的能力边界，唯一维护点在本文；§17《错误处理、安全模型与已知限制》只补记与错误处理/安全直接相关的机制细节，不重复此表。

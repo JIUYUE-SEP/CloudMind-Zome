@@ -2158,9 +2158,9 @@ describe("AgentWorker 话题压缩集成（Phase 2）", () => {
     // turn 中止（未走 onTurnAppended），但 step 1（assistant+tool）已落盘、
     // 且经 step 级快照进入 topic-state 的 open.messageIds——对账可见
     const state = await loadTopicState("agent-1");
-    expect(state?.open?.messageIds).toContain("u-abort");
-    expect(state?.open?.messageIds).toContain("tool_tc-1");
-    expect(state?.open?.messageIds).toHaveLength(3);
+    expect(state?.openBySource?.["agent-1"]?.messageIds).toContain("u-abort");
+    expect(state?.openBySource?.["agent-1"]?.messageIds).toContain("tool_tc-1");
+    expect(state?.openBySource?.["agent-1"]?.messageIds).toHaveLength(3);
 
     // 启动对账：开放话题跳过（#10 方案 2）——热存储与 open 状态原样保留，
     // 已落盘 step 在 topic-state 视野内，由运行时自然收
@@ -2173,7 +2173,7 @@ describe("AgentWorker 话题压缩集成（Phase 2）", () => {
     });
     expect(count).toBe(0);
     expect(await repo.listBySession("agent-1")).toHaveLength(3);
-    expect((await loadTopicState("agent-1"))?.open?.messageIds).toHaveLength(3);
+    expect((await loadTopicState("agent-1"))?.openBySource?.["agent-1"]?.messageIds).toHaveLength(3);
   });
 
   it("TopicTracker 交接（P3-6）：restoreOpen 后新 worker 的开放话题含交接消息 id（不分叉）", async () => {
@@ -2196,9 +2196,9 @@ describe("AgentWorker 话题压缩集成（Phase 2）", () => {
 
     // 新 worker 的开放话题快照：交接的 u1 + 本轮 u2/assistant 都在，边界不分叉
     const state = await loadTopicState("agent-1");
-    expect(state?.open?.messageIds).toContain("u1");
-    expect(state?.open?.messageIds).toContain("u2");
-    expect(state?.open?.messageIds!.length).toBeGreaterThanOrEqual(3);
+    expect(state?.openBySource?.["agent-1"]?.messageIds).toContain("u1");
+    expect(state?.openBySource?.["agent-1"]?.messageIds).toContain("u2");
+    expect(state?.openBySource?.["agent-1"]?.messageIds!.length).toBeGreaterThanOrEqual(3);
   });
 
   it("异常 turn 的已落盘消息纳入话题体系（Minor-3）：进 tracker、进索引、留待运行时收", async () => {
@@ -2234,12 +2234,12 @@ describe("AgentWorker 话题压缩集成（Phase 2）", () => {
 
     // 异常 turn 的半截消息（incomplete）也在话题内，不脱离话题体系
     const state = await loadTopicState("agent-1");
-    expect(state?.open?.messageIds).toContain("u-crash");
+    expect(state?.openBySource?.["agent-1"]?.messageIds).toContain("u-crash");
     const incompleteId = (await repo.listBySession("agent-1")).find(
       (m) => (m as unknown as ChatMessage).incomplete === true,
     )?.id;
     expect(incompleteId).toBeDefined();
-    expect(state?.open?.messageIds).toContain(incompleteId);
+    expect(state?.openBySource?.["agent-1"]?.messageIds).toContain(incompleteId);
 
     // 向量索引：user 消息照常索引，半截消息不索引（K14 / OP-0004 D2）
     expect(indexed).toContain("u-crash");
@@ -2255,7 +2255,7 @@ describe("AgentWorker 话题压缩集成（Phase 2）", () => {
     });
     expect(count).toBe(0);
     expect(await repo.listBySession("agent-1")).toHaveLength(2);
-    expect((await loadTopicState("agent-1"))?.open?.messageIds).toContain("u-crash");
+    expect((await loadTopicState("agent-1"))?.openBySource?.["agent-1"]?.messageIds).toContain("u-crash");
   });
 
   it("reconcile 跳过的开放话题：运行时到阈值仍正常压缩归档（端到端，#10 方案 2）", async () => {
@@ -2264,9 +2264,11 @@ describe("AgentWorker 话题压缩集成（Phase 2）", () => {
     const pre = [seqMessage("u1", "重启前的问题一", 0), seqMessage("u2", "重启前的问题二", 1)];
     for (const m of pre) await repo.append({ ...m, sessionId: "agent-1" });
     await saveTopicState("agent-1", {
-      messageIds: pre.map((m) => m.id),
-      startedAt: pre[0]!.createdAt,
-      sourceId: "agent-1",
+      "agent-1": {
+        messageIds: pre.map((m) => m.id),
+        startedAt: pre[0]!.createdAt,
+        sourceId: "agent-1",
+      },
     });
 
     // 启动对账：跳过开放话题——消息留在热存储，状态不消费
@@ -2279,7 +2281,7 @@ describe("AgentWorker 话题压缩集成（Phase 2）", () => {
     });
     expect(count).toBe(0);
     expect(await repo.listBySession("agent-1")).toHaveLength(2);
-    expect((await loadTopicState("agent-1"))?.open?.messageIds).toEqual(["u1", "u2"]);
+    expect((await loadTopicState("agent-1"))?.openBySource?.["agent-1"]?.messageIds).toEqual(["u1", "u2"]);
 
     // 运行时：新 worker 交接开放话题，继续聊到阈值（4）→ 正常压缩归档
     const worker = new AgentWorker({
@@ -3193,5 +3195,59 @@ describe("L5 注入按场景来源过滤（K2 止血，OP-0004）", () => {
     // usedSkills 恢复随来源隔离：另一场景的 code-review 不会在当前私聊被自动重取
     expect(skillService.getContent).not.toHaveBeenCalled();
     expect(messages.some((m) => textOf(m).includes("规程自动恢复"))).toBe(false);
+  });
+});
+
+describe("话题场景分桶（OP-0006）", () => {
+  it("两个 session 交替对话各自落盘，互不覆盖", async () => {
+    const repo = new MessageRepository("agent-1");
+    const worker = new AgentWorker({ ...makeConfig(new CapturingProvider()), messageRepository: repo });
+    for (const [sessionId, text] of [["s1", "私聊一句"], ["s2", "群聊一句"]] as const) {
+      const u = { id: `u-${sessionId}`, role: "user" as const, content: [{ type: "text" as const, text }], createdAt: new Date().toISOString() };
+      await repo.append({ ...u, sessionId });
+      worker.enqueue({ id: `j-${sessionId}`, messages: [u], sessionId, onEvent: () => {} });
+      await vi.waitFor(() => expect(worker.status).toBe("idle"));
+    }
+    const state = await loadTopicState("agent-1");
+    expect(Object.keys(state?.openBySource ?? {}).sort()).toEqual(["s1", "s2"]);
+    expect(state?.openBySource?.s1?.messageIds.length).toBeGreaterThanOrEqual(2);
+    expect(state?.openBySource?.s2?.messageIds.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("restoreTopicOpen 多次恢复多个桶，后续 turn 一并落盘", async () => {
+    const repo = new MessageRepository("agent-1");
+    const worker = new AgentWorker({ ...makeConfig(new CapturingProvider()), messageRepository: repo });
+    const restored = (id: string): ChatMessage => ({ id, role: "user", content: [{ type: "text", text: id }], createdAt: new Date().toISOString() });
+    worker.restoreTopicOpen([restored("r1")], "s1", "私聊");
+    worker.restoreTopicOpen([restored("r2")], "s2", "群聊");
+    const u = restored("u-new");
+    await repo.append({ ...u, sessionId: "s1" });
+    worker.enqueue({ id: "j1", messages: [u], sessionId: "s1", onEvent: () => {} });
+    await vi.waitFor(() => expect(worker.status).toBe("idle"));
+    const state = await loadTopicState("agent-1");
+    expect(state?.openBySource?.s1?.messageIds.slice(0, 2)).toEqual(["r1", "u-new"]);
+    expect(state?.openBySource?.s2?.messageIds).toEqual(["r2"]);
+  });
+
+  it("空闲桶收尾：超过阈值无活动的场景被关闭并移出状态", async () => {
+    const repo = new MessageRepository("agent-1");
+    const worker = new AgentWorker({ ...makeConfig(new CapturingProvider()), messageRepository: repo });
+    const old = { id: "old-1", role: "user" as const, content: [{ type: "text" as const, text: "很久以前" }], createdAt: "2026-07-20T00:00:00.000Z" };
+    await repo.append({ ...old, sessionId: "s-old" });
+    worker.restoreTopicOpen([old], "s-old");
+    const prev = process.env.ZOME_TOPIC_IDLE_CLOSE_MINUTES;
+    process.env.ZOME_TOPIC_IDLE_CLOSE_MINUTES = "1";
+    try {
+      const u = { id: "u-new", role: "user" as const, content: [{ type: "text" as const, text: "现在" }], createdAt: new Date().toISOString() };
+      await repo.append({ ...u, sessionId: "s-new" });
+      worker.enqueue({ id: "j1", messages: [u], sessionId: "s-new", onEvent: () => {} });
+      await vi.waitFor(() => expect(worker.status).toBe("idle"));
+      await vi.waitFor(async () => {
+        expect((await loadTopicState("agent-1"))?.openBySource?.["s-old"]).toBeUndefined();
+      });
+    } finally {
+      if (prev === undefined) delete process.env.ZOME_TOPIC_IDLE_CLOSE_MINUTES;
+      else process.env.ZOME_TOPIC_IDLE_CLOSE_MINUTES = prev;
+    }
   });
 });

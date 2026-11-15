@@ -37,24 +37,87 @@ describe("topic-state 落盘（P1-2）", () => {
 
   it("save/load roundtrip，文件带 P1-1 版本字段", async () => {
     await saveTopicState("a1", {
-      messageIds: ["m1", "m2"],
-      startedAt: at(0),
-      sourceId: "s1",
-      sourceName: "私聊",
+      s1: { messageIds: ["m1", "m2"], startedAt: at(0), sourceId: "s1", sourceName: "私聊" },
     });
     const raw = JSON.parse(
       await fs.readFile(path.join(tmpDir, "agents", "a1", "topic-state.json"), "utf-8"),
     ) as Record<string, unknown>;
     expect(raw.schemaVersion).toBe(1);
+    // 新写路径：旧 open 字段恒 null，多桶在 openBySource
+    expect(raw.open).toBeNull();
 
     expect(await loadTopicState("a1")).toEqual({
-      open: { messageIds: ["m1", "m2"], startedAt: at(0), sourceId: "s1", sourceName: "私聊" },
+      open: null,
+      openBySource: {
+        s1: { messageIds: ["m1", "m2"], startedAt: at(0), sourceId: "s1", sourceName: "私聊" },
+      },
     });
   });
 
+  it("旧格式（只有单个 open）读取归一为单桶，open 置 null 且不回写", async () => {
+    const agentDir = path.join(tmpDir, "agents", "a1");
+    await fs.mkdir(agentDir, { recursive: true });
+    const filePath = path.join(agentDir, "topic-state.json");
+    const raw = JSON.stringify({
+      schemaVersion: 1,
+      open: { messageIds: ["m1"], startedAt: at(0), sourceId: "s1" },
+    });
+    await fs.writeFile(filePath, raw, "utf-8");
+
+    const loaded = await loadTopicState("a1");
+    expect(loaded).toEqual({
+      open: null,
+      openBySource: {
+        s1: { messageIds: ["m1"], startedAt: at(0), sourceId: "s1" },
+      },
+    });
+    // 归一只在内存，文件原样保留（下次 save 才升级）
+    expect(await fs.readFile(filePath, "utf-8")).toBe(raw);
+  });
+
+  it("空 sourceId 归一为 default 兜底桶", async () => {
+    await saveTopicState("a1", {
+      "": { messageIds: ["m1"], startedAt: at(0), sourceId: "" },
+    });
+    const loaded = await loadTopicState("a1");
+    expect(loaded?.openBySource?.default?.messageIds).toEqual(["m1"]);
+    expect(loaded?.openBySource?.default?.sourceId).toBe("default");
+  });
+
+  it("多桶读写：各场景快照互不覆盖", async () => {
+    await saveTopicState("a1", {
+      s1: { messageIds: ["m1"], startedAt: at(0), sourceId: "s1" },
+      s2: { messageIds: ["m2"], startedAt: at(1), sourceId: "s2", sourceName: "群聊" },
+    });
+    const loaded = await loadTopicState("a1");
+    expect(Object.keys(loaded?.openBySource ?? {})).toEqual(["s1", "s2"]);
+    expect(loaded?.openBySource?.s2?.sourceName).toBe("群聊");
+  });
+
+  it("pending 与 openBySource 并存：save 不清 pending", async () => {
+    const { addPendingSegment } = await import("../../src/memory/topic/state.js");
+    await saveTopicState("a1", {
+      s1: { messageIds: ["o1"], startedAt: at(0), sourceId: "s1" },
+    });
+    await addPendingSegment("a1", {
+      topicId: "tp_p1",
+      messageIds: ["m1"],
+      startedAt: at(1),
+      endedAt: at(2),
+      sourceId: "s1",
+      archiveOnly: false,
+    });
+    await saveTopicState("a1", {
+      s1: { messageIds: ["o1", "o2"], startedAt: at(0), sourceId: "s1" },
+    });
+    const loaded = await loadTopicState("a1");
+    expect(loaded?.pending?.map((p) => p.topicId)).toEqual(["tp_p1"]);
+    expect(loaded?.openBySource?.s1?.messageIds).toEqual(["o1", "o2"]);
+  });
+
   it("open=null 表示无未关闭话题；clearTopicState 删除状态文件", async () => {
-    await saveTopicState("a1", null);
-    expect(await loadTopicState("a1")).toEqual({ open: null });
+    await saveTopicState("a1", {});
+    expect(await loadTopicState("a1")).toEqual({ open: null, openBySource: {} });
 
     await clearTopicState("a1");
     expect(await loadTopicState("a1")).toBeUndefined();
@@ -83,8 +146,10 @@ describe("topic-state 落盘（P1-2）", () => {
     await expect(fs.access(filePath)).rejects.toThrow();
 
     // 空态启动后可继续 save/load（重建干净文件）
-    await saveTopicState("a1", { messageIds: ["m1"], startedAt: at(0), sourceId: "s1" });
-    expect((await loadTopicState("a1"))?.open?.messageIds).toEqual(["m1"]);
+    await saveTopicState("a1", {
+      s1: { messageIds: ["m1"], startedAt: at(0), sourceId: "s1" },
+    });
+    expect((await loadTopicState("a1"))?.openBySource?.s1?.messageIds).toEqual(["m1"]);
   });
 
   it("F2：高版本文件原样保留且上抛 UnsupportedSchemaVersionError（不隔离、不回空态）", async () => {
@@ -111,25 +176,37 @@ describe("TopicTracker 开放话题快照（P1-2）", () => {
   it("快照随话题累积更新，达到阈值关闭后清空", () => {
     const tracker = new TopicTracker(config);
 
-    expect(tracker.openTopic).toBeNull();
+    expect(tracker.openTopics).toEqual([]);
     tracker.onUserMessage(msg("u1", "user", at(0)), "s1");
-    expect(tracker.openTopic).toMatchObject({ messageIds: ["u1"], startedAt: at(0), sourceId: "s1" });
+    expect(tracker.openTopics).toMatchObject([
+      { messageIds: ["u1"], startedAt: at(0), sourceId: "s1" },
+    ]);
 
     tracker.onTurnAppended([msg("a1", "assistant", at(1))], "s1");
-    expect(tracker.openTopic?.messageIds).toEqual(["u1", "a1"]);
+    expect(tracker.openTopics[0]?.messageIds).toEqual(["u1", "a1"]);
 
     // 累积到 5 条（阈值）→ onTurnAppended 关闭话题 → 快照清空
     tracker.onTurnAppended(
       [msg("a2", "assistant", at(2)), msg("a3", "assistant", at(3)), msg("a4", "assistant", at(4))],
       "s1",
     );
-    expect(tracker.openTopic).toBeNull();
+    expect(tracker.openTopics).toEqual([]);
   });
 
-  it("enabled=false 时快照恒为 null", () => {
+  it("多场景各自一个快照，互不覆盖", () => {
+    const tracker = new TopicTracker(config);
+    tracker.onUserMessage(msg("u1", "user", at(0)), "s1", "私聊");
+    tracker.onUserMessage(msg("u2", "user", at(1)), "s2", "群聊");
+    const snapshots = tracker.openTopics;
+    expect(snapshots).toHaveLength(2);
+    expect(snapshots.map((s) => s.sourceId).sort()).toEqual(["s1", "s2"]);
+    expect(snapshots.find((s) => s.sourceId === "s2")?.sourceName).toBe("群聊");
+  });
+
+  it("enabled=false 时快照恒为空", () => {
     const tracker = new TopicTracker({ ...config, enabled: false });
     tracker.onUserMessage(msg("u1", "user", at(0)), "s1");
     tracker.onTurnAppended([msg("a1", "assistant", at(1))], "s1");
-    expect(tracker.openTopic).toBeNull();
+    expect(tracker.openTopics).toEqual([]);
   });
 });

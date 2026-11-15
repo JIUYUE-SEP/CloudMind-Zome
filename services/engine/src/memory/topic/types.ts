@@ -104,6 +104,26 @@ export const DEFAULT_TOPIC_COMPRESSION_CONFIG: TopicCompressionConfig = {
 export const MIN_SEGMENT_MESSAGES = 4;
 
 /**
+ * 空闲桶自动收尾阈值（OP-0006）：桶内最后一条消息距今超过该分钟数 → 关闭该桶
+ * 并走正常压缩/归档。默认 24h；`ZOME_TOPIC_IDLE_CLOSE_MINUTES` 可覆盖（非法值
+ * 回落默认并 warn）。
+ */
+export const DEFAULT_TOPIC_IDLE_CLOSE_MINUTES = 24 * 60;
+
+export function resolveTopicIdleCloseMinutes(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.ZOME_TOPIC_IDLE_CLOSE_MINUTES?.trim();
+  if (!raw) return DEFAULT_TOPIC_IDLE_CLOSE_MINUTES;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    logger.warn(
+      `[topic] ZOME_TOPIC_IDLE_CLOSE_MINUTES=${raw} 非法（需正整数分钟），已按默认 ${DEFAULT_TOPIC_IDLE_CLOSE_MINUTES} 处理`,
+    );
+    return DEFAULT_TOPIC_IDLE_CLOSE_MINUTES;
+  }
+  return parsed;
+}
+
+/**
  * 话题边界 LLM 裁判的判决间隔（方案 C 六点定案 1）：
  * 每攒 6 轮判一次（一轮 = 一条用户消息 + 一条助手回复；tool 消息不计数）。
  */

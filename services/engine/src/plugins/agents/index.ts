@@ -290,10 +290,19 @@ export function apply(ctx: Context, config: Config): void {
       // 首次创建时文件通常不存在（启动对账已清理），读到即交接
       try {
         const topicState = await loadTopicState(agentId);
-        if (topicState?.open && topicState.open.messageIds.length > 0) {
-          const openMessages = await new MessageRepository(agentId).getByIds(topicState.open.messageIds);
-          if (openMessages.length > 0) {
-            worker.restoreTopicOpen(openMessages, topicState.open.sourceId, topicState.open.sourceName);
+        // OP-0006：恢复全部场景桶（openBySource 已由 loadTopicState 归一；旧单桶文件也能读到）
+        for (const [sourceId, snapshot] of Object.entries(topicState?.openBySource ?? {})) {
+          if (snapshot.messageIds.length === 0) continue;
+          try {
+            const openMessages = await new MessageRepository(agentId).getByIds(snapshot.messageIds);
+            if (openMessages.length > 0) {
+              worker.restoreTopicOpen(openMessages, sourceId, snapshot.sourceName);
+            }
+          } catch (bucketErr) {
+            logger.warn(
+              { err: bucketErr, agentId, sourceId },
+              `[topic] worker 话题状态交接失败（跳过该场景）：${agentId}`,
+            );
           }
         }
       } catch (err) {

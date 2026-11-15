@@ -87,7 +87,7 @@ describe("reconcilePendingSegments 已入队未压缩段对账（M-b）", () => 
   async function seedPending(ids: string[], archiveOnly: boolean, topicId = "tp_pending_1"): Promise<MessageRepository> {
     const repo = new MessageRepository("a1");
     for (const id of ids) await repo.append(makeMsg(id));
-    await saveTopicState("a1", null);
+    await saveTopicState("a1", {});
     await addPendingSegment("a1", makePending(topicId, ids, archiveOnly));
     return repo;
   }
@@ -166,10 +166,10 @@ describe("reconcilePendingSegments 已入队未压缩段对账（M-b）", () => 
 
   it("无 pending：0 条，状态文件不动", async () => {
     const repo = new MessageRepository("a1");
-    await saveTopicState("a1", { messageIds: ["x"], startedAt: "t", sourceId: "s1" });
+    await saveTopicState("a1", { s1: { messageIds: ["x"], startedAt: "t", sourceId: "s1" } });
     const count = await reconcilePendingSegments("a1", repo, deps(repo, new CountingProvider("x")));
     expect(count).toBe(0);
-    expect((await loadTopicState("a1"))?.open?.messageIds).toEqual(["x"]);
+    expect((await loadTopicState("a1"))?.openBySource?.s1?.messageIds).toEqual(["x"]);
   });
 
   it("open 与 pending 并存：pending 照常收尸归档，open 原样保留", async () => {
@@ -177,9 +177,7 @@ describe("reconcilePendingSegments 已入队未压缩段对账（M-b）", () => 
     for (const id of ["o1", "o2"]) await repo.append(makeMsg(id, "open-s"));
     for (const id of ["p1", "p2"]) await repo.append(makeMsg(id));
     await saveTopicState("a1", {
-      messageIds: ["o1", "o2"],
-      startedAt: "2026-07-24T10:00:00.000Z",
-      sourceId: "open-s",
+      "open-s": { messageIds: ["o1", "o2"], startedAt: "2026-07-24T10:00:00.000Z", sourceId: "open-s" },
     });
     await addPendingSegment("a1", makePending("tp_mixed", ["p1", "p2"], true));
     const provider = new CountingProvider("不该被调用");
@@ -192,7 +190,7 @@ describe("reconcilePendingSegments 已入队未压缩段对账（M-b）", () => 
     expect((await loadTopicState("a1"))?.pending ?? []).toHaveLength(0);
     // open 话题不受 pending 收尸影响：热存储与状态原样保留
     expect((await repo.listBySession("open-s")).map((m) => m.id)).toEqual(["o1", "o2"]);
-    expect((await loadTopicState("a1"))?.open?.messageIds).toEqual(["o1", "o2"]);
+    expect((await loadTopicState("a1"))?.openBySource?.["open-s"]?.messageIds).toEqual(["o1", "o2"]);
   });
 
   it("reconcile 路径 provider 经 withLLMCallRecording 包装后 LLM 调用落档（P4 Minor-2）", async () => {
@@ -218,16 +216,16 @@ describe("reconcilePendingSegments 已入队未压缩段对账（M-b）", () => 
   });
 
   it("state 读写串行：open 更新不丢 pending，pending 清除不丢 open", async () => {
-    await saveTopicState("a1", { messageIds: ["m1"], startedAt: "t", sourceId: "s1" });
+    await saveTopicState("a1", { s1: { messageIds: ["m1"], startedAt: "t", sourceId: "s1" } });
     await addPendingSegment("a1", makePending("tp_1", ["a", "b"], true));
     // 并发触发两类更新（turn 终点 open:null 与 pending 入队/清除的真实交错）
     await Promise.all([
-      saveTopicState("a1", null),
+      saveTopicState("a1", {}),
       addPendingSegment("a1", makePending("tp_2", ["c"], true)),
       removePendingSegment("a1", "tp_1"),
     ]);
     const state = await loadTopicState("a1");
-    expect(state?.open).toBeNull();
+    expect(state?.openBySource ?? {}).toEqual({});
     expect(state?.pending?.map((p) => p.topicId)).toEqual(["tp_2"]);
   });
 
@@ -240,7 +238,7 @@ describe("reconcilePendingSegments 已入队未压缩段对账（M-b）", () => 
       const ids = [`r${round}_m1`, `r${round}_m2`, `r${round}_m3`];
       allIds.push(...ids);
       for (const id of ids) await repo.append(makeMsg(id));
-      await saveTopicState("a1", null);
+      await saveTopicState("a1", {});
       await addPendingSegment("a1", makePending(`tp_r${round}`, ids, true));
 
       // 模拟重启：启动对账补漏
