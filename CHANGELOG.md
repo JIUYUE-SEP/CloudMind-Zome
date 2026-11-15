@@ -13,5 +13,6 @@
 - **代码修复批次 3a（OP-0004）**：K14 人工拍板 D2——中断半截消息保留在热存储/下一轮上下文/话题/压缩摘要，但不进 L4 语义索引；K2 止血——L5 注入与 `usedSkills` 恢复按 `source_id` 场景过滤（压缩仍单桶，分桶根治见 NEXT_STEPS R9）。两处均带测试，新增 4 例。
 - **代码修复批次 3b（OP-0005）**：K9-A 收窄——`edit_file` 与 `write_file` 同构，只能改 Agent 工作区 `files/` 子目录，关闭 SOUL.md / MIND.md / `_compressed/*.md` / `plugins.yml` 的改写旁路；保护名单保留为纵深防御。16 例既有测试重基 + 5 例新增。
 - **话题场景分桶（OP-0006）**：K2 根治阶段 1+2——`topic-state.json` 增 `openBySource`（旧单桶兼容读、不升 schemaVersion）；TopicTracker/AgentWorker/对账全链路按场景（sourceId）分桶，独立切段/裁判/压缩，空闲 24h 自动收尾，worker 替换逐桶恢复；L5 只注入当前场景。新增 13 例 engine 测试。
+- **跨场景召回（OP-0007）**：`recall` 工具输出标注来源/跨对话提示；跨场景摘要自动召回（默认开，agent 级 `crossSceneRecall` 可关）——当前场景 L5 不足或命中跨场景指代时，取其他场景最近 1–2 条摘要以「在另一个对话里」注入。新增 5 例 engine 测试。
 - **历史整理**：原 `docs/archive` 迁入 `docs/legacy`（49 篇，逐篇标结局）；原 `docs/status/README.md` 拆分进 `STATUS` / `NEXT_STEPS` / `docs/legacy/README.md` 后整篇留档。
-- **测试**：2026-11-12 全量复跑——engine 189 文件 / 1889 用例（1888 通过 / 1 跳过）、web 41 文件 / 313 用例（Node 26 下 31 例既有环境失败，见 STATUS「复现边界」）、e2e 8 例。
+- **测试**：2026-11-12 全量复跑——engine 189 文件 / 1894 用例（1893 通过 / 1 跳过）、web 41 文件 / 313 用例（Node 26 下 31 例既有环境失败，见 STATUS「复现边界」）、e2e 8 例。
