@@ -12,5 +12,6 @@
 - **代码修复批次 2（OP-0003）**：K13 MIND 经验沉淀按 agent 串行化；K16 step 落盘失败按已写 id 回滚；K17 群聊 WS 监听前移（ready 前帧缓冲）；K18 `PUT /scheduler` 校验 `enabled` 类型与非空串；K19 群聊成员 id 归一；K20 blurb 用户编辑保护下移到写周期内复检；K21 sidecar 关停与在途自启同步；K22 Provider 连接测试 OpenAI 分支统一 30s 上限。7 项独立提交，新增 20 例 engine 测试。
 - **代码修复批次 3a（OP-0004）**：K14 人工拍板 D2——中断半截消息保留在热存储/下一轮上下文/话题/压缩摘要，但不进 L4 语义索引；K2 止血——L5 注入与 `usedSkills` 恢复按 `source_id` 场景过滤（压缩仍单桶，分桶根治见 NEXT_STEPS R9）。两处均带测试，新增 4 例。
 - **代码修复批次 3b（OP-0005）**：K9-A 收窄——`edit_file` 与 `write_file` 同构，只能改 Agent 工作区 `files/` 子目录，关闭 SOUL.md / MIND.md / `_compressed/*.md` / `plugins.yml` 的改写旁路；保护名单保留为纵深防御。16 例既有测试重基 + 5 例新增。
+- **话题场景分桶（OP-0006）**：K2 根治阶段 1+2——`topic-state.json` 增 `openBySource`（旧单桶兼容读、不升 schemaVersion）；TopicTracker/AgentWorker/对账全链路按场景（sourceId）分桶，独立切段/裁判/压缩，空闲 24h 自动收尾，worker 替换逐桶恢复；L5 只注入当前场景。新增 13 例 engine 测试。
 - **历史整理**：原 `docs/archive` 迁入 `docs/legacy`（49 篇，逐篇标结局）；原 `docs/status/README.md` 拆分进 `STATUS` / `NEXT_STEPS` / `docs/legacy/README.md` 后整篇留档。
-- **测试**：2026-11-12 全量复跑——engine 189 文件 / 1876 用例（1875 通过 / 1 跳过）、web 41 文件 / 313 用例（Node 26 下 31 例既有环境失败，见 STATUS「复现边界」）、e2e 8 例。
+- **测试**：2026-11-12 全量复跑——engine 189 文件 / 1889 用例（1888 通过 / 1 跳过）、web 41 文件 / 313 用例（Node 26 下 31 例既有环境失败，见 STATUS「复现边界」）、e2e 8 例。
