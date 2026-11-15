@@ -38,6 +38,9 @@ export interface TopicSummary {
   usedSkills?: string[];
   /** P4-b：话题重要性（压缩调用赋值）；存量档无此字段时按 normal 语义（undefined） */
   importance?: "high" | "normal" | "low";
+  /** OP-0007：仅跨场景召回时填充——来源场景 id/名称（注入文案据此标注「在另一个对话里」） */
+  sourceId?: string;
+  sourceName?: string;
 }
 
 /**

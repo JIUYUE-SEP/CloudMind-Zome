@@ -17,6 +17,7 @@ import type { ActionRecord, IActionRepository, IMemoryRepository, IMessageReposi
 import type { ScheduledTaskJob } from "../scheduler/types.js";
 import { ContextPipeline } from "../context/pipeline.js";
 import { SECURITY_GUIDELINE } from "../context/security-guideline.js";
+import { looksLikeCrossSceneReference } from "../context/recall.js";
 import { isExtToolName } from "../context/tool-classify.js";
 import { DynamicToolLoader } from "./dynamic-tool-loader.js";
 import { TopicTracker, type PendingTopicJudge } from "../memory/topic/tracker.js";
@@ -30,7 +31,7 @@ import {
   topicSourceKey,
   type OpenTopicSnapshot,
 } from "../memory/topic/state.js";
-import { latestSummaries, archivedIdsByKeep } from "../memory/topic/store.js";
+import { latestSummaries, latestSummariesFromOtherSources, archivedIdsByKeep } from "../memory/topic/store.js";
 import {
   normalizeTopicCompressionConfig,
   resolveTopicIdleCloseMinutes,
@@ -194,6 +195,8 @@ export interface AgentWorkerConfig {
   contextPipelineHotSync?: boolean;
   /** 话题压缩配置（Phase 2）；缺省按 DEFAULT_TOPIC_COMPRESSION_CONFIG（开启） */
   topicCompression?: Partial<TopicCompressionConfig>;
+  /** 跨场景话题摘要自动召回（OP-0007）：缺省 true；关闭后 L5 只注入当前场景 */
+  crossSceneRecall?: boolean;
   /**
    * 压缩队列参数（测试注入）：缺省用 CompressionQueue 的生产缺省（3 次退避重试
    * 5s/15s/45s）。单测要断言"归档失败后压缩档被隔离"时注入 `retryDelaysMs: []`
@@ -431,6 +434,8 @@ export class AgentWorker {
   private handoffMaxShifts: number;
   private topicConfig: TopicCompressionConfig;
   private topicTracker: TopicTracker;
+  /** 跨场景摘要自动召回开关（OP-0007；缺省 true） */
+  private crossSceneRecall: boolean;
   private compressionQueue: CompressionQueue;
   /** 话题边界裁判/复核模型链（boundaryModel || compressionModel || 主模型） */
   private boundaryModel: string;
@@ -550,6 +555,7 @@ export class AgentWorker {
     this.boundaryModel =
       this.topicConfig.boundaryModel || this.topicConfig.compressionModel || config.model;
     this.topicTracker = new TopicTracker(this.topicConfig);
+    this.crossSceneRecall = config.crossSceneRecall ?? true;
     const memoryIndexer = config.memoryIndexer;
     this.compressionQueue = new CompressionQueue(async (segment) => {
       await runCompressionTask(segment, {
@@ -1076,6 +1082,29 @@ export class AgentWorker {
         } catch (err) {
           logger.warn({ err: err }, "[topic] 压缩档读取失败，L5 按空处理");
           retrievalFailed = true;
+        }
+      }
+
+      // OP-0007：跨场景摘要自动召回（默认开、agent 级可关）——当前场景 L5 不足或
+      // 用户消息命中跨场景指代时，取其他场景最近 1-2 条摘要追加注入（带来源标注，
+      // 注入层自然化为「在另一个对话里」）。失败只 warn，不影响主链路。
+      if (!job.ephemeral && this.topicConfig.enabled && this.crossSceneRecall) {
+        const wantCrossScene =
+          topicSummaries.length < this.topicConfig.hotMemoryCount ||
+          looksLikeCrossSceneReference(lastUserText);
+        if (wantCrossScene) {
+          try {
+            const otherSummaries = await latestSummariesFromOtherSources(
+              this.config.agentId,
+              sessionId,
+              2,
+            );
+            if (otherSummaries.length > 0) {
+              topicSummaries = [...topicSummaries, ...otherSummaries];
+            }
+          } catch (err) {
+            logger.warn({ err: err }, "[topic] 跨场景摘要召回失败（跳过）");
+          }
         }
       }
 

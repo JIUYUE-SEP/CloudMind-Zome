@@ -20,6 +20,7 @@ const KNOWN_AGENT_FIELDS = new Set([
   "compressionModel", "topicBoundaryModel", "twoPassCompression",
   "topicDetectionWindowMinutes", "topicMessageThreshold",
   "semanticSearchEnabled", "semanticTopK", "semanticMinScore",
+  "crossSceneRecall",
   "skills", "tools", "schemaVersion",
 ]);
 

@@ -7,6 +7,7 @@ import {
   summarizeContent,
   memoryToMessage,
   topicToMessage,
+  looksLikeCrossSceneReference,
   retrievalFailedMessage,
   CONFIDENCE_HIGH,
   CONFIDENCE_DROP,
@@ -175,6 +176,18 @@ describe("topicToMessage 话题摘要自然化", () => {
     expect(text).toContain("部署方案");
     expect(text).toContain("先灰度后全量");
     expect(text).toContain("2026-07-08 21:00");
+  });
+
+  it("跨场景召回摘要标注「在另一个对话里」", () => {
+    const msg = topicToMessage({ ...topic(), sourceId: "s2", sourceName: "群聊" }, NOW);
+    const text = (msg.content[0] as { type: "text"; text: string }).text;
+    expect(text).toContain("在另一个对话里");
+  });
+
+  it("跨场景指代检测：命中保守词表，普通对话不命中", () => {
+    expect(looksLikeCrossSceneReference("上次我们聊的部署方案还记得吗")).toBe(true);
+    expect(looksLikeCrossSceneReference("另一个对话里说过")).toBe(true);
+    expect(looksLikeCrossSceneReference("今天的天气不错")).toBe(false);
   });
 });
 

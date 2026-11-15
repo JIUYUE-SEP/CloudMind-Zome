@@ -3147,6 +3147,8 @@ describe("L5 注入按场景来源过滤（K2 止血，OP-0004）", () => {
     const worker = new AgentWorker({
       ...makeConfig(provider),
       services: { skillService },
+      // OP-0007 起默认开启跨场景召回；本用例专测「只注入当前场景」，显式关闭
+      crossSceneRecall: false,
     });
 
     // 两个来源的压缩档：当前私聊会话 + 另一场景（群聊，更新且带 usedSkills）
@@ -3195,6 +3197,64 @@ describe("L5 注入按场景来源过滤（K2 止血，OP-0004）", () => {
     // usedSkills 恢复随来源隔离：另一场景的 code-review 不会在当前私聊被自动重取
     expect(skillService.getContent).not.toHaveBeenCalled();
     expect(messages.some((m) => textOf(m).includes("规程自动恢复"))).toBe(false);
+  });
+
+  it("跨场景自动召回：命中指代时注入其他场景摘要并标注来源；开关关闭则不注入", async () => {
+    const seedTopics = async (): Promise<void> => {
+      await writeCompressedTopic("agent-1", {
+        topicId: "tp_cross_current",
+        label: "当前会话话题",
+        summary: "话题主题：当前会话话题\n关键结论：\n- 用方案 A",
+        keyPoints: ["用方案 A"],
+        msgIds: ["m-current"],
+        msgCount: 1,
+        importance: "normal",
+        sourceId: "session-current",
+        sourceName: "与指挥官的私聊",
+        compressedAt: "2026-07-21T10:00:00.000Z",
+      });
+      await writeCompressedTopic("agent-1", {
+        topicId: "tp_cross_other",
+        label: "别的场景话题",
+        summary: "话题主题：别的场景话题\n关键结论：\n- 用方案 B",
+        keyPoints: ["用方案 B"],
+        msgIds: ["m-other"],
+        msgCount: 1,
+        importance: "normal",
+        sourceId: "session-other",
+        sourceName: "群聊",
+        compressedAt: "2026-07-21T11:00:00.000Z",
+      });
+    };
+    const textOf = (m: ChatMessage) =>
+      m.content.map((c) => (c.type === "text" ? c.text : "")).join("");
+
+    await seedTopics();
+    const provider = new CapturingProvider();
+    const worker = new AgentWorker({ ...makeConfig(provider), crossSceneRecall: true });
+    worker.enqueue({
+      id: "j-cross",
+      sessionId: "session-current",
+      messages: [userMessage("上次我们聊的部署方案还记得吗")],
+      onEvent: () => {},
+    });
+    await vi.waitFor(() => expect(worker.status).toBe("idle"));
+    const injected = provider.capturedParams?.messages ?? [];
+    expect(injected.some((m) => textOf(m).includes("别的场景话题"))).toBe(true);
+    expect(injected.some((m) => textOf(m).includes("在另一个对话里"))).toBe(true);
+
+    // 关闭开关：只注入当前场景（跨场景摘要不出现）
+    const offProvider = new CapturingProvider();
+    const offWorker = new AgentWorker({ ...makeConfig(offProvider), crossSceneRecall: false });
+    offWorker.enqueue({
+      id: "j-cross-off",
+      sessionId: "session-current",
+      messages: [userMessage("上次我们聊的部署方案还记得吗")],
+      onEvent: () => {},
+    });
+    await vi.waitFor(() => expect(offWorker.status).toBe("idle"));
+    const offInjected = offProvider.capturedParams?.messages ?? [];
+    expect(offInjected.some((m) => textOf(m).includes("别的场景话题"))).toBe(false);
   });
 });
 

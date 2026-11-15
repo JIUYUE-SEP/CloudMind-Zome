@@ -585,7 +585,7 @@ frontmatter 支持来源追溯（source）、时间衰减（created）、置信�
 - **后台队列**（`memory/topic/queue.ts`）：串行 fire-and-forget；单段失败按 5s → 15s → 45s 退避重试（最多 3 次，tail 链内保持串行、同 agent 段不乱序）；重试耗尽只 warn——原始消息留热存储、pending 记录保留，由下次启动 `reconcilePendingSegments` 补压缩/补归档。归档失败时隔离已写压缩档，避免「摘要 + 原文」重复注入
 - **启动对账**（`memory/reconcile.ts`）：engine 启动时对每个 agent 做三件事——补归档「压缩档已写入但 archiveAndRemove 未完成」的孤儿消息（`reconcileHotStorage`）、收「已关闭已入队未压缩」的 pending 段（`reconcilePendingSegments`）、**跳过开放话题**（`reconcileOrphanedTopic`，真机 #10 方案 2）：`topic-state.json` 的 `openBySource` 按场景保存全部开放桶，原样保留（不消费/不归档/不调 LLM），由运行时 TopicTracker 在阈值/显式切换词/时间窗超时/空闲 24h 自然收；重启是「睡一觉」不是「话题屠杀」。`ZOME_STARTUP_RECONCILE=false` 可关闭
 - **用户可见完整历史**：聊天接口 `GET /chat/:agentId/messages` 跨存储读取热存储 + 归档（`listBySessionWithArchived`，按 createdAt 归并、limit/before 真分页）——用户看的聊天记录不因压缩消失；她的上下文（L1/L3-L6 组装 / L4 的 `archivedMessageIds` 排除 / reconcile / 压缩）仍只走热存储，不受影响。端点契约见 §2《REST / WebSocket 接口合同》
-- **话题作用域（已分桶）**：话题台账按场景（sourceId）分桶——私聊 / 群聊 / 每个定时任务 / subagent / 通知各自一份开放话题，独立切段、计数、裁判、压缩，段与压缩档的 `source_id/source_name` 即所属场景（OP-0006）；L5 只取当前场景摘要，跨场景内容由 L4 语义检索与 recall 工具承担；空闲桶 24h 自动收尾（`ZOME_TOPIC_IDLE_CLOSE_MINUTES`）。跨场景自动召回见 OP-0007
+- **话题作用域（已分桶）**：话题台账按场景（sourceId）分桶——私聊 / 群聊 / 每个定时任务 / subagent / 通知各自一份开放话题，独立切段、计数、裁判、压缩，段与压缩档的 `source_id/source_name` 即所属场景（OP-0006）；L5 只取当前场景摘要，跨场景内容由 L4 语义检索与 recall 工具承担；空闲桶 24h 自动收尾（`ZOME_TOPIC_IDLE_CLOSE_MINUTES`）。**跨场景自动召回（OP-0007，缺省开）**：当前场景 L5 不足或用户消息命中跨场景指代（上次/之前/还记得/另一个对话等）时，取其他场景最近 1–2 条摘要（high 优先），以「在另一个对话里」自然化标注注入；agent 级 `crossSceneRecall` 可关；recall 工具仍可主动取回归档原文
 
 ### 9.5 L4 检索侧的尺寸与准入常数
 

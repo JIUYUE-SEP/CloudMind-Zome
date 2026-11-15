@@ -66,6 +66,13 @@ export function summarizeContent(text: string, maxChars: number = MAX_MEMORY_CHA
   return `${text.slice(0, head)}\n……（中段省略 ${omitted} 字）……\n${text.slice(-tail)}`;
 }
 
+/** 跨场景指代检测（OP-0007）：命中时触发跨场景摘要自动召回（保守词表，避免普通对话频繁误触发） */
+const CROSS_SCENE_REFERENCE = /上次|之前|以前|聊过|还记得|那天|另一个对话|其它对话|其他对话|私聊里|earlier|last time|remember when/i;
+
+export function looksLikeCrossSceneReference(text: string): boolean {
+  return CROSS_SCENE_REFERENCE.test(text);
+}
+
 /**
  * L4 语义记忆 → 伪装成 user 历史消息。
  * 第三人称叙述（"用户之前提到过"），避免"你/我/我们"的亲密错觉；
@@ -92,7 +99,9 @@ export function memoryToMessage(mem: SemanticMemory, now: number = Date.now()): 
 /** L5 话题摘要 → 伪装成 user 历史消息（压缩档摘要自然化注入） */
 export function topicToMessage(topic: TopicSummary, now: number = Date.now()): ChatMessage {
   const time = formatMemoryTime(topic.createdAt, now);
-  const text = `[${time}] 用户之前聊过「${topic.label}」这个话题：\n${summarizeContent(topic.text)}`;
+  // OP-0007：跨场景召回摘要标注「在另一个对话里」（与 L4 跨场景标注同口径）
+  const where = topic.sourceId ? "之前在另一个对话里" : "之前";
+  const text = `[${time}] 用户${where}聊过「${topic.label}」这个话题：\n${summarizeContent(topic.text)}`;
   return {
     id: `topic-${topic.id}`,
     role: "user",

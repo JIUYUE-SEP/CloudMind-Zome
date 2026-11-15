@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { writeCompressedTopic, latestSummaries, compressedDir, archivedMessageIds, removeCompressedTopic } from "../../src/memory/topic/store.js";
+import { writeCompressedTopic, latestSummaries, latestSummariesFromOtherSources, compressedDir, archivedMessageIds, removeCompressedTopic } from "../../src/memory/topic/store.js";
 import type { CompressedTopic } from "../../src/memory/topic/types.js";
 import { restoreDataDir } from "../helpers/env.js";
 
@@ -253,5 +253,41 @@ describe("topic store", () => {
     // 说明隔离来自注入侧的来源过滤，高重要追加机制本身未变
     const noFilter = await latestSummaries("a1", 1);
     expect(noFilter.map((t) => t.id)).toEqual(["tp_3000_a_new", "tp_1000_b_high"]);
+  });
+});
+
+describe("latestSummariesFromOtherSources 跨场景召回（OP-0007）", () => {
+  let tmpDir: string;
+  let originalDataDir: string | undefined;
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "topic-cross-scene-test-"));
+    originalDataDir = process.env.CLOUDMIND_DATA_DIR;
+    process.env.CLOUDMIND_DATA_DIR = tmpDir;
+  });
+
+  afterEach(async () => {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+    restoreDataDir(originalDataDir);
+  });
+
+  it("只取其他场景：跳过同场景与无来源档，high 优先，带来源标注", async () => {
+    await writeCompressedTopic("a1", makeTopic({ topicId: "tp_0001_current", sourceId: "s-current", sourceName: "私聊", compressedAt: "2026-07-21T10:00:00.000Z" }));
+    await writeCompressedTopic("a1", makeTopic({ topicId: "tp_0002_group", sourceId: "s-group", sourceName: "群聊", importance: "normal", compressedAt: "2026-07-21T11:00:00.000Z" }));
+    await writeCompressedTopic("a1", makeTopic({ topicId: "tp_0003_task", sourceId: "s-task", sourceName: "定时任务", importance: "high", compressedAt: "2026-07-20T10:00:00.000Z" }));
+    await writeCompressedTopic("a1", makeTopic({ topicId: "tp_0004_legacy", sourceId: "", compressedAt: "2026-07-21T12:00:00.000Z" }));
+
+    const picked = await latestSummariesFromOtherSources("a1", "s-current", 2);
+    // high 优先，其次按时间倒序补；同场景与无来源旧档都不取
+    expect(picked.map((s) => s.id)).toEqual(["tp_0003_task", "tp_0002_group"]);
+    expect(picked[0]!.sourceId).toBe("s-task");
+    expect(picked[1]!.sourceName).toBe("群聊");
+    expect(picked.some((s) => s.id === "tp_0001_current" || s.id === "tp_0004_legacy")).toBe(false);
+  });
+
+  it("无其他场景档 / count<=0 返回空", async () => {
+    await writeCompressedTopic("a1", makeTopic({ topicId: "tp_only_self", sourceId: "s-current" }));
+    expect(await latestSummariesFromOtherSources("a1", "s-current", 2)).toEqual([]);
+    expect(await latestSummariesFromOtherSources("a1", "s-current", 0)).toEqual([]);
   });
 });

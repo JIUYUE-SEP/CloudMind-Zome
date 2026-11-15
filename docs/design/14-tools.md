@@ -31,7 +31,7 @@ code: ["services/engine/src/tools/builtin/index.ts", "services/engine/src/tools/
 | `generate_image` | `builtin/generate_image.ts` | 是（可本会话免问） | 调用生图 Provider 生成图片并落盘 `files/images/`（url 结果 15s 下载 / 20MB 上限 / png/jpeg/webp/gif 白名单；data/base64 直接解码写盘；下载失败回退 `persisted:false` + `sourceUrl`；未配置生图 provider 返回配置指引） |
 | `send_private_message` | `builtin/send_private_message.ts` | 否（审计留痕） | Intermind 人形间私信：写信进双方 intermind 会话并触发接收方感知回合（搭车回合回信不唤醒）；免审批但需白名单授权；傀儡上下文硬拒（傀儡无社交权） |
 | `read_private_messages` | `builtin/read_private_messages.ts` | 否（只读） | Intermind 读全文：从本 agent 的 `intermind:<from>` 会话读完整来往信件（含方向/时间/全文）；免审批但需白名单授权；傀儡上下文硬拒；对端无会话返回空列表 |
-| `recall` | `builtin/recall.ts` | 否（只读） | 回忆工具（上阁楼）：topics 浏览压缩档目录（label/起止时间/msgCount，时间倒序分页）+ read 按 topicId/关键词取归档原文（带时间戳，分页 + 翻页指引）；单条/总输出截断护栏；免审批、需白名单授权；傀儡硬禁（傀儡无记忆）；L4 排除语义不受影响 |
+| `recall` | `builtin/recall.ts` | 否（只读） | 回忆工具（上阁楼）：topics 浏览压缩档目录（label/起止时间/msgCount/来源场景，时间倒序分页）+ read 按 topicId/关键词取归档原文（带时间戳，分页 + 翻页指引；输出标注可能来自其他对话）；单条/总输出截断护栏；免审批、需白名单授权；傀儡硬禁（傀儡无记忆）；L4 排除语义不受影响 |
 | `load_tool` | `builtin/load_tool.ts` | 否（只读元数据） | 按需工具目录取回入口：把 `mcp__`/`ext__` 动态工具的完整说明与参数 schema 注入本会话后续步骤（loaded set LRU 16）；未知名/内置名 fail-closed，任一非法整体不写 loaded set |
 
 ## 2. 工具执行上限声明（`Tool.timeoutMs`，P3）

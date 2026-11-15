@@ -42,6 +42,8 @@ export interface AgentConfig {
   semanticTopK?: number;
   /** L4 最低相关度（向量相似度 × 时间衰减，0-1），缺省 0 不过滤 */
   semanticMinScore?: number;
+  /** 跨场景话题摘要自动召回（OP-0007）：缺省 true；关闭后 L5 只注入当前场景 */
+  crossSceneRecall?: boolean;
   /** subagent 任务终态通知注入（completed/failed 时向 owner 注入感知回合），缺省 true */
   subagentNotify?: boolean;
   /** 全部信任开关（缺省 false=安全默认）：开启后该 agent 有审批通道时所有工具自动批准（含不可免问工具），无审批通道仍 fail-closed；每次自动放行均写审计事件 */

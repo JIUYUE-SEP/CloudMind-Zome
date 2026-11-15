@@ -10,6 +10,7 @@ import {
   frontmatterVersion,
 } from "../../versioning.js";
 import type { CompressedTopic } from "./types.js";
+import { topicSourceKey } from "./state.js";
 // P5 核实：本边为 type-only（TopicSummary 仅类型引用），按 P3 复审口径批准保留
 import type { TopicSummary } from "../../context/layers.js";
 
@@ -445,6 +446,8 @@ interface ParsedCompressedFile {
   compressedAt: string;
   /** 来源场景 id（frontmatter source_id；无字段的旧档为 ""）——K2 注入侧按场景过滤用 */
   sourceId: string;
+  /** 来源场景名称（frontmatter source_name；无字段的旧档为 ""）——跨场景召回标注用 */
+  sourceName: string;
   /** 摘要正文：summary + 关键结论（不含 label 与元信息包装） */
   text: string;
   /** 阶段 5 二期：该话题内使用过的技能名（无字段的旧档为 undefined） */
@@ -507,6 +510,7 @@ function parseCompressedFile(raw: string, fallbackId: string): ParsedCompressedF
     label: fm["label"] || "（未命名话题）",
     compressedAt,
     sourceId: fm["source_id"] ?? "",
+    sourceName: fm["source_name"] ?? "",
     text: parts.join("\n"),
     ...(usedSkills.length > 0 ? { usedSkills } : {}),
     ...(importance ? { importance } : {}),
@@ -615,4 +619,61 @@ export async function latestSummaries(
     }
   }
   return parsed;
+}
+
+/**
+ * 跨场景回忆（OP-0007）：取「其他场景」最近的压缩档摘要，供 L5 自动召回。
+ * - 跳过同场景（sourceId 归一后相等）与无来源旧档；
+ * - 优先 high importance（按时间倒序），不足再按时间倒序补普通档；
+ * - 返回的 TopicSummary 带 sourceId/sourceName，注入层据此标注「在另一个对话里」；
+ * - 损坏档 warn 跳过、高版本档照旧显式上抛（与 latestSummaries 同口径）。
+ */
+export async function latestSummariesFromOtherSources(
+  agentId: string,
+  excludeSourceId: string,
+  count: number,
+): Promise<TopicSummary[]> {
+  if (count <= 0) return [];
+  const excluded = topicSourceKey(excludeSourceId);
+  const dir = compressedDir(agentId);
+  let files: string[];
+  try {
+    files = await fs.readdir(dir);
+  } catch {
+    return [];
+  }
+  const sorted = files
+    .filter((f) => f.endsWith(".md"))
+    .sort()
+    .reverse();
+  const high: TopicSummary[] = [];
+  const normal: TopicSummary[] = [];
+  for (const file of sorted) {
+    try {
+      const raw = await fs.readFile(path.join(dir, file), "utf-8");
+      const p = parseCompressedFile(raw, file.replace(/\.md$/, ""));
+      if (!p || p.sourceId === "" || topicSourceKey(p.sourceId) === excluded) continue;
+      const summary: TopicSummary = {
+        id: p.topicId,
+        label: p.label,
+        text: p.text,
+        createdAt: p.compressedAt,
+        sourceId: p.sourceId,
+        ...(p.sourceName ? { sourceName: p.sourceName } : {}),
+        ...(p.usedSkills ? { usedSkills: p.usedSkills } : {}),
+        ...(p.importance ? { importance: p.importance } : {}),
+      };
+      if (summary.importance === "high") high.push(summary);
+      else normal.push(summary);
+    } catch (err) {
+      if (err instanceof UnsupportedSchemaVersionError) throw err;
+      logger.warn({ err: err }, `[topic] 压缩档读取失败，已跳过：${file}`);
+    }
+  }
+  const picked: TopicSummary[] = [];
+  for (const s of [...high, ...normal]) {
+    if (picked.length >= count) break;
+    picked.push(s);
+  }
+  return picked;
 }

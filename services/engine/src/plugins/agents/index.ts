@@ -284,6 +284,8 @@ export function apply(ctx: Context, config: Config): void {
           ...(agentConfig.semanticTopK !== undefined ? { topK: agentConfig.semanticTopK } : {}),
           ...(agentConfig.semanticMinScore !== undefined ? { minScore: agentConfig.semanticMinScore } : {}),
         },
+        // OP-0007：跨场景摘要自动召回（缺省 true，agent 级可关）
+        crossSceneRecall: agentConfig.crossSceneRecall ?? true,
       });
       // P3-6：TopicTracker 交接——被替换 worker 的开放话题快照（topic-state.json，
       // P1-2/M-b 按 step 落盘）重建进新 worker，话题边界状态不分叉。
